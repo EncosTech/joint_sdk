@@ -5,6 +5,7 @@
 
 #include "device/motor/motor_model_generated.h"
 #include "external/json.hpp"
+#include "src/bus/submotor_packet.h"
 
 namespace encos {
 namespace wasm {
@@ -26,6 +27,36 @@ BaseAdapter* RawAdapter(AdapterHandle&& adapter) {
     }
 }
 
+// The driver sends a single CAN FD container to the adapter. FakeAdapter decodes
+// individual motor commands, so simulate the gateway before its command decoder.
+class JointFakeAdapter final : public FakeAdapter {
+public:
+    using FakeAdapter::FakeAdapter;
+
+protected:
+    void Send(const MotorMessage& message) override {
+        const auto& frame = message.data;
+        if (!CanFrameFlagsUseCanFd(frame.frame_flags) ||
+            (frame.len != kSixSubMotorPayloadSize && frame.len != kSevenSubMotorPayloadSize)) {
+            FakeAdapter::Send(message);
+            return;
+        }
+        for (unsigned offset = 0; offset < frame.len; offset += kSubMotorSlotSize) {
+            const auto length = frame.data[offset];
+            if (length == 0 || length > 8) {
+                continue;
+            }
+            MotorMessage child{};
+            child.bus_idx = message.bus_idx;
+            child.data.id = MakeCanAddress(frame.id, 1 + offset / kSubMotorSlotSize);
+            child.data.frame_flags = frame.frame_flags;
+            child.data.len = length;
+            std::copy_n(frame.data + offset + 1, length, child.data.data);
+            FakeAdapter::Send(child);
+        }
+    }
+};
+
 void SeedFakeMotor(FakeAdapter* fake, const nlohmann::json& motor_params) {
     if (!fake) {
         return;
@@ -35,12 +66,12 @@ void SeedFakeMotor(FakeAdapter* fake, const nlohmann::json& motor_params) {
         [&](const auto& init) {
             using Init = std::decay_t<decltype(init)>;
             if constexpr (std::is_same_v<Init, MotorInitModel>) {
-                fake->SeedMotor(params.BusIndex(), params.motorId, init.model);
+                fake->SeedMotor(params.BusIndex(), params.MotorIndex(), init.model);
             } else if constexpr (std::is_same_v<Init, MotorInitParams>) {
                 auto snapshot = fake->CreateSnapshot(MotorModel::EC_A4310_P2);
                 snapshot.ranges = init.ranges;
                 snapshot.kt = init.ranges.kt;
-                fake->SeedMotor(params.BusIndex(), params.motorId, snapshot);
+                fake->SeedMotor(params.BusIndex(), params.MotorIndex(), snapshot);
             }
         },
         params.initParam);
@@ -103,6 +134,10 @@ std::string JointErrorToString(JointError error) {
             return "DoubleCoupleJointMotorLimitMismatch";
         case JointError::kContinuousJointUnsupportedOperation:
             return "ContinuousJointUnsupportedOperation";
+        case JointError::kSteeringJointUnsupportedOperation:
+            return "SteeringJointUnsupportedOperation";
+        case JointError::kPositionFeedbackTimeout:
+            return "PositionFeedbackTimeout";
     }
     return "Unknown";
 }
@@ -152,7 +187,15 @@ void RuntimeStore::CreateAdapter(std::uint32_t manager_handle, const std::string
         throw std::invalid_argument("Invalid manager handle");
     }
     // 驱动器把四参数重载委托给本重载并传空对象，因此这里只保留一条路径
-    auto adapter = MakeAdapter(adapter_type, adapter_name, logger_name, log_level, extend);
+    BaseAdapter* adapter = nullptr;
+    if (adapter_type == "Fake") {
+        adapter = EncosDriverManager::Instance().CreateAdapterWithFactory(
+            adapter_name, extend.empty() ? std::string{} : extend.dump(), [&] {
+                return new JointFakeAdapter(adapter_name, logger_name, log_level);
+            });
+    } else {
+        adapter = MakeAdapter(adapter_type, adapter_name, logger_name, log_level, extend);
+    }
     if (!adapter) {
         throw std::runtime_error("MakeAdapter returned null for " + adapter_type);
     }

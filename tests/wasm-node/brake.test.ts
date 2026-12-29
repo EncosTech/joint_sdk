@@ -19,7 +19,7 @@ const calibration = {
 }
 
 describe('brake WASM integration', () => {
-  it.each(['RJoint', 'ContinuousJoint', 'DoubleCoupleJoint'])('%s rejects non-brake models without commands', async (type) => {
+  it.each(['RJoint', 'ContinuousJoint', 'SteeringJoint', 'DoubleCoupleJoint'])('%s rejects non-brake models without commands', async (type) => {
     const runtime = await createJointRuntime()
     const manager = runtime.createJointManager({ adapterType: 'Fake', adapterName: `brake_${type}` })
     const motor = (motorId: number) => ({

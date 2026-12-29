@@ -2,7 +2,7 @@
 
 `joint_sdk` 是基于 EncosMotorDriver 的关节控制 SDK，header-only C++17 模板库。
 提供 **RJoint**（带位置限位的直连旋转关节）、**ContinuousJoint**（可无限旋转的
-直连关节）和 **DoubleCoupleJoint**（双电机关节）三种抽象，统一封装关节控制与状态反馈。
+直连关节）、**SteeringJoint**（单圈角度接口的舵关节）和 **DoubleCoupleJoint**（双电机关节），统一封装关节控制与状态反馈。
 
 ## 目录
 
@@ -15,6 +15,7 @@
 - [关节保护与告警](#关节保护与告警)
 - [关节机械抱闸](#关节机械抱闸)
 - [ContinuousJoint 连续关节](#continuousjoint-连续关节)
+- [SteeringJoint 舵关节](#steeringjoint-舵关节)
 - [JSON 配置创建](#json-配置创建)
 - [WASM 绑定](#wasm-绑定)
   - [构建 WASM](#构建-wasm)
@@ -41,13 +42,13 @@ cd joint_sdk
 git submodule update --init --recursive
 ```
 
-原生 joint_sdk 通过 CMake 查找已安装的 `encos_driver >= 4.0.0`。CI 使用驱动 4.3.1。
+原生 joint_sdk 通过 CMake 查找已安装的 `encos_driver >= 4.0.0`。CI 使用驱动 4.5.2。
 如果机器上尚未安装，可将同一版本从源码安装到与 joint_sdk 相同的前缀：
 
 ```bash
 git clone \
   https://git.in.encos.cn/bismarckkk/motor_driver.git "$HOME/src/motor_driver"
-git -C "$HOME/src/motor_driver" checkout d7e5643d86865a24c46f7929ee1f37a421e22def
+git -C "$HOME/src/motor_driver" checkout c266b15aff9e0e818dd236e92779eaf0ce64bd5e
 git -C "$HOME/src/motor_driver" submodule update --init --recursive
 cmake -S "$HOME/src/motor_driver" -B "$HOME/src/motor_driver/build-install" \
   -DENCOS_ENABLE_INSTALL=ON \
@@ -147,7 +148,7 @@ driver 会为每台 Motor 生成对应的
 `speed=0` 使用该轴最大速度，位置/速度模式 `current=0` 保留底层默认含义。
 显式电流上限还须满足各电机对应的 `maxTor / kt` 和电机电流范围。
 
-`JointManager` 创建的所有关节（`RJoint`、`ContinuousJoint`、耦合主从轴）共用
+`JointManager` 创建的所有关节（`RJoint`、`ContinuousJoint`、`SteeringJoint`、耦合主从轴）共用
 `manager.GetLogger()` 记录保护日志，包含关节名称、控制模式和原因；数值限幅还记录
 请求值和实际值。可用 `manager.SetLogger(logger)` 替换已有及后续关节的保护日志器，
 用 `manager.SetLogLevel(encos::LogLevel::Warn)` 设置输出级别。默认日志器在 SDK 内共享。
@@ -160,11 +161,11 @@ driver 会为每台 Motor 生成对应的
 日志中用 `scope` 字段区分。会抛出异常的一次性故障（非法输入、不支持的操作、逆解失败等）
 仍逐次输出 warning，因为异常已经终止了该条控制流。
 
-保护位控中 `RJoint` 调用自身 `PosControl`；耦合关节由一个保护入口直接计算并下发
+`RJoint` 的保持指令与正常位控共用限位和跨圈修正。耦合关节由一个保护入口直接计算并下发
 保持命令，避免重新进入双轴合帧与死点检测。电机保持目标限制在软件限位
 两侧各内缩 2° 的区间；若区间为空或无法保持，则回退 `FullBrake` 并告警。
 耦合电机保持目标限幅后会重新验证闭链位姿及两个虚拟关节限位，验证失败时也回退
-`FullBrake`。旋转关节在控制前读取位置反馈抛出异常时，先尝试 `FullBrake`，再传播原始异常。
+`FullBrake`。旋转关节控制时缺少反馈的处理见下文。
 耦合解算的相对零位电机角度在减去初始角后归一化到 `[-π, π]`，防止跨圈目标。
 原始电机反馈用于保持时只限幅、不取模，避免超出 π 后反向跳圈。
 连续旋转关节的累计反馈位置不做此归一化。
@@ -208,7 +209,7 @@ TypeScript 从包入口导入 `PVTControlMode`，通过 `pvtControl` 第六个�
 本次调整将原模式 3 的完整耦合阻尼实现迁移至 `HostKpMotorKd`（2），删除原模式 2 的
 对角近似控制路径以及模式 4、5。原先使用模式 2 的调用自动采用新行为；原模式 3 调用需
 改为 `HostKpMotorKd` / 2。数值 3、4、5 和其他非法枚举值均被拒绝，不提供旧名称别名。
-普通 `RJoint` 的三种合法模式均沿用自身 PVT；`ContinuousJoint` 仍不支持 PVT。
+`RJoint` 和 `SteeringJoint` 的三种合法模式均沿用电机 PVT；`ContinuousJoint` 仍不支持 PVT。
 
 耦合 `PosControl` 合帧保存两轴的位置、速度及电流约束：按整批位移和两轴速度上限计算共同
 运动时间，再映射电机速度；两个电机分别采用两次调用中较小的电流上限。
@@ -231,7 +232,7 @@ C++ 从轴控制统一通过从轴的 `BaseJoint`/`SlaveJoint` 接口调用；�
 
 ## 关节机械抱闸
 
-普通旋转关节、连续关节及双电机主从关节提供以下接口；零阻尼关节暂不支持抱闸，使用基类默认行为。
+普通旋转关节、连续关节、舵关节及双电机主从关节提供以下接口。
 
 | C++ | JavaScript | 含义 |
 | --- | --- | --- |
@@ -283,6 +284,33 @@ master->Brake(true);  // 首条仅缓存
 const bool engaged = slave->Brake(true);  // 合帧后控制两台电机
 ```
 
+## RJoint 上电跨圈恢复
+
+当 `limit.max - limit.min < 2π` 时，`RJoint` 用首个有效电机位置确定整圈偏移。
+例如关节限位为 [0°, 270°]，上电反馈 −120° 时，关节状态为 240°。
+此时调用 `PosControl` 指定 250°，电机收到的目标为 −110°。SDK 接口使用弧度。
+
+`GetStatus`、状态回调、关节日志和限位保护使用恢复后的位置。
+`GetMotorPosition` 仍返回电机原始位置。位置与 PVT 控制在下发前会扣除同一偏移。
+显式调用 `GetMotorPosition`、`GetReversedPosition` 或 `PosAsOffset` 仍可能同步读电机参数。
+
+偏移在本次关节实例的生命周期内固定，运行中跨过 ±π 或调用 `SetLimit` 都不会重新选圈。
+电机单独重新上电后需重建关节实例。详见[配置说明](doc/control-config.md#rjoint)。
+
+### RJoint 位置反馈丢失保护
+
+每次 PVT、位置、速度、电流或扭矩控制只读取一次驱动状态缓存（`GetStatus(0)`），
+不扣减生命周期，也不发起同步参数查询。要检测断流，需让驱动缓存能过期，例如配置电机
+状态超时，或设置有限生命周期并在状态采集时扣减。仍有效的旧缓存不会触发此保护。
+
+- 缓存为空或位置非有限时，丢弃本次目标，用最后有效实测位置发送限位内的保持指令。
+  从未取得有效位置时发送 `FullBrake`。两种保护均请求类型 1 反馈，不等待回包。
+- 每个关节独立计数，五种控制共用计数。首次缺失开始保护，随后 10 次控制仍缺失时
+  （连续第 11 次），先下发保护指令，再抛出 `JointException`，错误码为
+  `JointError::kPositionFeedbackTimeout`。同步总线上的保持指令仍需 `Commit()` 才会发送。
+- 持续缺失时每次控制仍会保护并抛异常。首次读到有效反馈的控制调用清零计数，直接执行
+  当次目标。保持、制动和超时均通过关节保护日志记录进入与退出。
+
 ## ContinuousJoint 连续关节
 
 `ContinuousJoint` 直接继承 `BaseJoint`，配置中不包含 `limit`，不会执行任何位置限位保护。
@@ -309,7 +337,39 @@ auto joint = manager.AddJoint<encos::ContinuousJoint>("wheel", config);
 > 都可能在缓存缺失时发送零目标 PVT 反馈命令。关节运动过程中不得启用 `autoSend`，
 > 否则可能改变当前运动状态。
 
+## SteeringJoint 舵关节
+
+`SteeringJoint` 用单圈角度控制可连续旋转的电机。位置目标接受 [−π, π] rad，
+`GetStatus().pos` 和回调输出 [−π, π) rad。SDK 从最新的电机实测位置选取最近的等效目标，
+保留原始圈数。例如从 π − 0.0001 到 −π，连续目标为 π，正向位移 0.0001 rad。
+两个端点表示同一方向，恰差半圈时取关节负方向。超范围的有限目标抛出 `std::invalid_argument`。
+
+| 调用 | 实际指令与回报 |
+|---|---|
+| `PVTControl` 模式 0、1、2 | 统一下发电机 MIT，固定类型 1，保留实测速度和双路温度 |
+| `PosControl` | 下发最近的连续位置目标，固定类型 2 |
+| `SpdControl`、`CurControl`、`TorControl`、`Stop` | 下发对应指令，固定类型 2 |
+
+电机的类型 2 位置回报须保留多圈坐标。SDK 覆盖调用方指定的反馈编号。类型 2 提供位置、
+电流、单路温度和错误码，扭矩由电流和 kt 换算。速度和独立 MOS 温度均为 `NaN`。
+上层若要求每个字段都是有限值，需考虑这一限制。
+
+仅 MIT 路径使用 `Motor::GetProperties().position` 做软件限位。目标按电机量程限幅，
+实际位置进入边界 2° 内时，向外的位置、速度或前馈力矩会触发原圈位置保持。
+已在量程外时也使用普通位置控制保持原位，可用 `PosControl` 逐步回到量程内。
+保持指令使用类型 2。同步模式下位置保持随 `Commit()` 发送，制动指令由驱动立即发送。
+MIT 编码精度取决于量程，实际位移可能受量化影响。
+
+调用位置或 MIT 控制前先取得有效位置。缺少位置时这两种控制会请求全制动。
+仅在允许发送零电流指令的初始化阶段使用 `GetStatus(true)`，缓存缺失时它会请求类型 2 回报，
+本次仍返回空。舵关节支持机械抱闸，`SetLimit` 和 `PosAsOffset` 抛出
+`kSteeringJointUnsupportedOperation`。
+
 ## JSON 配置创建
+
+从 1.6.4 起，子电机可在 `motorParams` 中分开填写物理 `motorId` 与 `subId`（1–7），
+例如 `"motorId": 101, "subId": 7`。子电机需要 Encos Driver 4.3.0 及以上。
+省略 `subId` 或设为 0 时，普通电机和已有打包地址仍按原配置解析。
 
 完整字段说明与离线校验方法见 [control.json 配置文档](doc/control-config.md)。
 
@@ -352,7 +412,7 @@ encos::DefaultJointManager manager(config);  // 适配器与关节一次性建�
 
 ### 构建 WASM
 
-脚本会自动 `source "$HOME/emsdk/emsdk_env.sh"`，并通过 CMake 获取驱动 4.3.1：
+脚本会自动 `source "$HOME/emsdk/emsdk_env.sh"`，并通过 CMake 获取驱动 4.5.2：
 
 ```bash
 ./scripts/build-wasm.sh
@@ -398,7 +458,7 @@ const manager = runtime.createJointManager({
 // const manager = runtime.createJointManager({})
 // await manager.createAdapter({ type: 'Fake', name: 'fake_adapter' })
 
-const joint = manager.addJoint({
+const joint = await manager.addJoint({
   type: 'RJoint',
   name: 'joint_0',
   config: {
@@ -419,7 +479,9 @@ const joint = manager.addJoint({
   },
 })
 
-await joint.posControl(0.25, 1, 2, 0)
+// Fake 适配器在初始化时自动应答。真机需在运动前确认已收到有效反馈。
+joint.getStatus({ autoSend: true, lifeCycleDeduction: 0 })
+await joint.posControl(0.25, 1, 2, 1)
 const status = joint.getStatus()
 console.log(status)
 
@@ -512,7 +574,7 @@ C++17 编译器、Eigen >= 3.3.4（Debian 的 `libeigen3-dev` / RPM 的 `eigen3-
 包依赖独立的 `libencosdriver >= 4.0.0`；CI artifact 同时提供本次构建使用的驱动包，
 安装 DEB/RPM 时应将两个包一起安装。TGZ 应将两个归档中的 `usr` 内容解压到同一前缀，
 并通过 `CMAKE_PREFIX_PATH`、`LD_LIBRARY_PATH=<前缀>/lib` 和
-`ENCOS_PLUGIN_PATH=<前缀>/lib/encosPlugins` 指定位置。使用驱动 4.3.1 的 TGZ 时，
+`ENCOS_PLUGIN_PATH=<前缀>/lib/encosPlugins` 指定位置。使用驱动 4.5.2 的 TGZ 时，
 在目标系统安装 systemd 和 polkit 运行依赖（Ubuntu 的 `libsystemd0` / `polkitd`，
 AlmaLinux 的 `systemd-libs` / `polkit`）。
 

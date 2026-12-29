@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(joint_sdk VERSION 1.5.9 LANGUAGES CXX)
+project(joint_sdk VERSION 1.6.7 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -208,7 +208,7 @@ if(JOINT_SDK_BUILD_TESTS)
     add_executable(joint_sdk_tests
         tests/brake_joint_test.cc
         tests/joint_framework_test.cc
-        tests/zero_damping_joint_test.cc
+        tests/steering_joint_test.cc
     )
 
     target_include_directories(joint_sdk_tests PRIVATE

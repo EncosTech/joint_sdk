@@ -11,6 +11,11 @@ import type { JointManagerWrapper } from './joint-manager.js'
  * @brief 单个关节的高层 TypeScript 包装（JointWrapper）。
  */
 
+// WASM 的 JSON 传输会把不可用的浮点字段编码为 null。保留顶层 null 表示无状态。
+export function reviveStatusField(key: string, value: unknown): unknown {
+  return value === null && (key === 'spd' || key === 'mosTemperature') ? Number.NaN : value
+}
+
 export class JointWrapper {
   private disposed_ = false
 
@@ -108,7 +113,7 @@ export class JointWrapper {
     if (json === 'null') {
       return null
     }
-    return JSON.parse(json) as JointStatus
+    return JSON.parse(json, reviveStatusField) as JointStatus
   }
 
   setLimit(range: Range): void {
@@ -123,7 +128,7 @@ export class JointWrapper {
       return
     }
     this.native.jointSetStatusCallback(this.handle, (json: string) => {
-      callback(JSON.parse(json) as JointStatus)
+      callback(JSON.parse(json, reviveStatusField) as JointStatus)
     })
   }
 

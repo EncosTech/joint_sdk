@@ -76,6 +76,7 @@ inline std::string GetMotorParamsSchema() {
         "busId": {"type": "integer", "description": "Bus ID"},
         "slaveId": {"type": "integer", "description": "Slave ID on the network; combined with busId as slaveId << 16 | busId"},
         "motorId": {"type": "integer", "description": "Motor ID on the bus"},
+        "subId": {"type": "integer", "minimum": 0, "maximum": 7, "default": 0, "description": "Sub-motor slot (1-7). Zero preserves motorId as supplied."},
         "canfd": {"type": "boolean", "description": "Enable CAN FD frames for this motor; the global switch takes precedence"},
         "initParam": {
           "oneOf": [
@@ -94,6 +95,8 @@ inline std::string GetMotorParamsSchema() {
           ]
         }
       },
+      "if": {"required": ["subId"], "properties": {"subId": {"minimum": 1}}},
+      "then": {"properties": {"motorId": {"minimum": 0, "maximum": 536870911}}},
       "required": ["adapterId", "busId", "motorId", "initParam"]
     })";
     return oss.str();

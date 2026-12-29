@@ -72,8 +72,10 @@ export interface AdapterDefinition {
 
 export interface JointStatus {
   pos: number
+  /** 位置回报不含速度，值为 NaN。 */
   spd: number
   tor: number
+  /** 回报不含独立 MOS 温度时为 NaN。 */
   mosTemperature: number
   motorTemperature: number
   error: number
@@ -125,7 +127,7 @@ export interface Range {
 
 export interface StatusOptions {
   /**
-   * 缓存缺失时是否下发反馈命令。关节运动过程中不得启用，否则零目标 PVT 反馈命令
+   * 缓存缺失时是否下发反馈命令。关节运动过程中不得启用，否则反馈命令
    * 可能改变关节运动状态。
    */
   autoSend?: boolean

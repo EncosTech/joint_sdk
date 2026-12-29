@@ -2,7 +2,7 @@
 
 本文按当前 joint_sdk 的 `JointManager`、各关节 `Config::FromJson()` 和电机参数解析实现编写。
 `control.json` 是调用方约定的文件名，SDK 接收的是 JSON 对象，不会自动寻找该文件。
-配置描述硬件连接与关节参数；零阻尼标定数据另存于 `friction.json`。
+配置描述硬件连接与关节参数。
 
 ## 1. 完整示例
 
@@ -66,7 +66,7 @@ encos::DefaultJointManager manager(config);
 顶层必须为对象。缺省数组表示不创建对应对象；出现时必须为数组，不能为 `null`。
 SDK 当前允许额外字段，但不代表这些字段会生效。
 
-`DefaultJointManager` 支持 `RJoint`、`ContinuousJoint`、`DoubleCoupleJoint`；
+`DefaultJointManager` 支持 `RJoint`、`ContinuousJoint`、`DoubleCoupleJoint`、`SteeringJoint`；
 自定义 `JointManager<...>` 只支持模板参数中列出的关节类型。
 
 ## 3. adapters：适配器
@@ -90,7 +90,7 @@ SDK 当前允许额外字段，但不代表这些字段会生效。
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `name` | 字符串 | 关节唯一名称；同一个管理器内不能重复 |
-| `type` | 字符串 | 三种关节类型之一，区分大小写 |
+| `type` | 字符串 | 四种关节类型之一，区分大小写 |
 | `config` | 对象 | 与 type 对应的配置，不能为 null |
 
 ### RJoint
@@ -105,10 +105,43 @@ SDK 当前允许额外字段，但不代表这些字段会生效。
 | `maxTor` | 数值 | 最大关节力矩，N·m |
 | `reverse` | 布尔值 | 是否翻转关节与底层电机之间的方向 |
 
+当 `limit` 跨度小于 2π rad 时，SDK 会自动将首次有效位置加上整圈的整数倍，
+选取距限位中心最近的等效角度。计算使用完整限位，不扣除 2° 保护余量。
+`reverse` 已包含在坐标转换中。跨度大于或等于 2π 时，初始偏移为零，位置控制无需为此查询电机。
+
+上电时实际位置在限位内，才能保证唯一恢复。实际位置超限时，最近等效角也可能位于限位外，
+此时仍执行原有限位保护。若实际位置偏离限位过远，推算的圈数可能有误。
+已确定的偏移不随运行中的限位调整而改变，电机重新上电后应重建关节实例。
+
 ### ContinuousJoint
 
 连续旋转关节，必填 `motorParams`、`maxSpd`、`maxTor`、`reverse`，含义同上。
 不配置 `limit`：额外写入该字段不会为连续关节启用位置限位。
+
+### SteeringJoint
+
+舵关节必填 `motorParams`、`maxSpd`、`maxTor`、`reverse`，无需 `limit`。
+位置指令使用单圈角度，电机按最近的连续位置运动。三种 PVT 模式均使用电机闭环，
+软件限位取电机 PVT 位置量程。其余控制固定请求类型 2，速度和 MOS 温度缺失。
+详见 [舵关节控制与反馈](../README.md#steeringjoint-舵关节)。
+
+```json
+{
+  "type": "SteeringJoint",
+  "name": "steering",
+  "config": {
+    "motorParams": {
+      "adapterId": "adapter1",
+      "busId": 0,
+      "motorId": 1,
+      "initParam": {}
+    },
+    "maxSpd": 2.0,
+    "maxTor": 3.0,
+    "reverse": false
+  }
+}
+```
 
 ### DoubleCoupleJoint
 
@@ -150,11 +183,29 @@ PVT 计算模式由运行时 API 设置，不是上述 Config 中的字段。
 | `busId` | 整数 | 必填 | 总线编号，按驱动插件解释 |
 | `slaveId` | 整数 | 默认 0 | 从站编号，存储为 uint16；正常配置范围 0–65535 |
 | `motorId` | 整数 | 必填 | 总线上的电机 ID，支持范围由协议/驱动决定 |
-| `canfd` | 布尔值 | 默认 false | 是否对该电机启用 CAN FD；管理器全局设置优先 |
+| `subId` | 整数 | 默认 0 | 子电机槽位 1–7。省略或为 0 时沿用原 motorId |
+| `canfd` | 布尔值 | 默认 false | 普通电机由管理器全局设置优先。子电机的集合帧始终使用 CAN FD |
 | `initParam` | 对象 | 必填 | 电机初始化方式，见下面三种形式 |
 
 `adapterId: 0` 和 `adapterId: "0"` 不等价：前者查索引，后者查名称，不跨索引回退。
 整数引用必须在 uint32 范围内，即 0–4294967295，还必须对应已经创建的适配器。
+
+从 1.6.4 起，`motorParams`、`motorParams1`、`motorParams2` 都可单独填写子 ID。
+例如左手 bus 2、物理 CAN ID 101 上的第 7 个槽位可写成下面的电机配置。
+
+```json
+{
+  "adapterId": 0, "slaveId": 0, "busId": 2,
+  "motorId": 101, "subId": 7, "canfd": true,
+  "initParam": {"model": "EC_DEXTEROUS_HAND"}
+}
+```
+
+使用子 ID 需要 Encos Driver 4.3.0 及以上和支持长帧的 CAN FD 链路。
+`subId` 为 1–7 时，`motorId` 只能填写 0–536870911 的物理地址，不能再次填入打包地址。
+上述配置与省略 `subId` 并填写 `motorId: -536870811` 指向同一台电机。
+C++ 的 `MotorParams::MotorIndex()` 返回驱动使用的有符号逻辑地址。日志文件名、耦合配对
+和 WASM Fake 命令记录也使用该地址。驱动 4.4.5 起，子电机可通过 `SetPos` 和 `ResetZeroPos` 标零，要求使用 11 位标准帧和支持 `F0 40` 命令的固件。
 
 总线索引计算为 `(slaveId << 16) | busId`。推荐分别填写从站和总线号，
 例如 slaveId=1、busId=0 对应 65536；旧配置将 busId 直接写为 65536 并省略 slaveId
@@ -225,17 +276,7 @@ Schema 使用 oneOf 规范输入，可能拒绝解析器容忍的混合或多余
 部分映射到本 SDK 配置，并按真实机构设置两轴限位；不要将示例几何直接用于其他机构。
 结构校验通过不保证闭链标定可解，几何合法性和两轴配对还需运行时校验。
 
-## 7. 与临时标定工具的区别
-
-`tools/joint_sine_collector` 和 `tools/joint_zero_damping_test` 使用自己的旧配置读取层，
-目前仅提取适配器 `type`、`name`，**不会传递 `extend`**。依赖扩展配置的硬件不能仅凭
-`DefaultJointManager` 支持 extend 就认为这两个工具同样支持。
-
-这两个工具只支持 RJoint；`--all` 选择其中的 RJoint，显式选择其他类型会报错。
-工具读取时要求 `adapters`、`joints` 都存在，区别于 SDK 构造函数允许缺省。
-`friction.json` 的 `joints.<名称>.control` 是补偿标定结果，不属于 control.json。
-
-## 8. JSON Schema 使用与边界
+## 7. JSON Schema 使用与边界
 
 [joint_schema.json](joint_schema.json) 保留按名称索引的 Schema 集合：
 
@@ -243,6 +284,7 @@ Schema 使用 oneOf 规范输入，可能拒绝解析器容忍的混合或多余
 |---|---|
 | `RJoint` | 单个 RJoint 的 config 对象 |
 | `ContinuousJoint` | 单个 ContinuousJoint 的 config 对象 |
+| `SteeringJoint` | 单个 SteeringJoint 的 config 对象 |
 | `DoubleCoupleJoint` | 单个 DoubleCoupleJoint 的 config 对象 |
 | `ControlConfig` | 完整 control.json 对象（新增） |
 

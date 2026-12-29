@@ -49,6 +49,8 @@ export enum JointError {
   DoubleCoupleJointZeroPoseNotSet = 9,
   DoubleCoupleJointMotorLimitMismatch = 10,
   ContinuousJointUnsupportedOperation = 11,
+  SteeringJointUnsupportedOperation = 12,
+  PositionFeedbackTimeout = 13,
 }
 
 export const LogLevel = {

@@ -24,6 +24,9 @@
 #include "JointSdkLog.h"
 #include "adapter/base_adapter.h"
 #include "bus/bus.h"
+#if __has_include("device/motor/can_address.h")
+#include "device/motor/can_address.h"
+#endif
 #include "device/motor/motor.h"
 #include "device/motor/types.h"
 #include "encos_motor.h"
@@ -31,7 +34,7 @@
 
 namespace encos {
 
-/** @brief 耦合关节 PVT 解算与下发模式。 */
+/** @brief PVT 模式。下述解算方式适用于耦合关节，RJoint 和 SteeringJoint 均执行电机 PVT。 */
 enum class PVTControlMode : int {
     MotorPVT = 0,       ///< 映射关节 PVT 后由电机执行位置与速度闭环。
     HostTorque = 1,     ///< 上位机计算 Kp、Kd 和前馈力矩，映射后下发 TorControl。
@@ -88,6 +91,21 @@ struct MotorParams {
     MotorInit initParam;       ///< 初始化参数
     std::uint16_t slaveId{0};  ///< 从站ID，缺省0
     bool canfd{false};         ///< 是否对该电机启用 CAN FD 帧
+
+    int subId{0};  ///< 子电机槽位 1–7，0 保留原 motorId（含旧版打包地址）
+
+    /** @brief 驱动、关节配对及电机登记使用同一个逻辑地址。 */
+    int MotorIndex() const {
+        if (subId == 0) {
+            return motorId;
+        }
+#if __has_include("device/motor/can_address.h")
+        return LegacyCanIdBits(
+            MakeCanAddress(static_cast<CanId>(motorId), static_cast<unsigned>(subId)));
+#else
+        throw std::invalid_argument("MotorParams subId requires encos_driver >= 4.3.0");
+#endif
+    }
 
     /** @brief 适配器引用是否为建立顺序索引（整数）形式。 */
     bool AdapterIdIsIndex() const {
@@ -153,6 +171,8 @@ enum class JointError {
     kDoubleCoupleJointZeroPoseNotSet,  ///< 兼容保留：旧版双电机关节零姿态门禁错误
     kDoubleCoupleJointMotorLimitMismatch,  ///< 双电机关节配对中两份电机限位不一致
     kContinuousJointUnsupportedOperation = 11,  ///< 连续关节不支持位置或限位相关操作
+    kSteeringJointUnsupportedOperation = 12,    ///< 舵关节不支持行程限位和限位校准
+    kPositionFeedbackTimeout = 13,              ///< 位置反馈在保护等待周期内未恢复
 };
 
 /**
@@ -311,7 +331,7 @@ public:
      * @param pos 目标位置（rad，关节坐标系）。
      * @param spd 目标速度（rad/s，关节坐标系）。
      * @param torque 前馈扭矩（Nm，关节坐标系）。
-     * @param torque_mode 耦合关节的解算模式；普通旋转关节忽略此模式选择。
+     * @param torque_mode 耦合关节的解算模式；普通旋转关节和舵关节均使用电机闭环。
      */
     virtual void PVTControl(float kp, float kd, float pos, float spd, float torque,
                             PVTControlMode torque_mode) {
@@ -538,6 +558,20 @@ protected:
         return true;
     }
 
+    /// 电机进入限位缓冲区时，拦截位置、速度或前馈力矩指向外侧的 PVT 指令。
+    static bool ShouldHoldPVTAtLimit(Range<float> limit, float current_pos, float target_pos,
+                                     float target_spd, float target_effort) {
+        const float lower = limit.min + kLimitSlack;
+        const float upper = limit.max - kLimitSlack;
+        if (current_pos <= lower) {
+            return target_pos < current_pos || target_spd < 0.0f || target_effort < 0.0f;
+        }
+        if (current_pos >= upper) {
+            return target_pos > current_pos || target_spd > 0.0f || target_effort > 0.0f;
+        }
+        return false;
+    }
+
     float ClampControl(float value, float lower, float upper, const char* mode, const char* field,
                        const char* scope = nullptr) const {
         const float result = std::clamp(value, lower, upper);
@@ -632,8 +666,7 @@ protected:
      * @param reason 保护原因；必须是静态字符串字面量，与 scope 一起构成标志位键。
      * @param active 本次判断该保护是否成立。
      * @return 状态跳变类型；None 表示状态未变、无需输出日志。
-     * @note 标志位表可能被多个线程触及（例如 ZeroDampingRJoint 的工作线程与用户线程的
-     *       GetStatus），因此用互斥量保护；锁内只做标志位更新，日志在锁外输出。
+     * @note 仅在互斥锁内更新共享标志位，日志在锁外输出。
      */
     ProtectionLogPoint::Transition UpdateProtection(const char* scope, const char* reason,
                                                     bool active) const {
@@ -725,7 +758,7 @@ inline void from_json(const nlohmann::json& j, MotorInit& i) {
  * @brief MotorParams 的 JSON 反序列化函数
  * @param j 包含 adapterId、busId、motorId、initParam 字段的 JSON 对象；
  *          adapterId 为字符串时按适配器名称解析，为非负整数时按建立顺序索引解析；
- *          slaveId、canfd 为可缺省字段，缺失时保持默认值 0 与 false。
+ *          slaveId、canfd、subId 可缺省，默认值依次为 0、false、0。
  * @param p 输出的电机参数配置。
  * @throw nlohmann::json::type_error 当 adapterId 既不是字符串也不是整数时抛出。
  * @throw std::invalid_argument 当 adapterId 为负数或超出 uint32 范围时抛出。
@@ -754,7 +787,19 @@ inline void from_json(const nlohmann::json& j, MotorParams& p) {
             302, "MotorParams adapterId must be a string name or an integer index", &adapter_ref);
     }
     j.at("busId").get_to(p.busId);
-    j.at("motorId").get_to(p.motorId);
+    const auto& motor = j.at("motorId");
+    p.subId = 0;
+    if (const auto it = j.find("subId"); it != j.end()) {
+        if (!it->is_number_integer() || *it < 0 || *it > 7) {
+            throw std::invalid_argument("MotorParams subId must be an integer in [0, 7]");
+        }
+        p.subId = it->get<int>();
+    }
+    // Validate before narrowing so an oversized JSON number cannot alias another motor.
+    if (p.subId != 0 && (!motor.is_number_integer() || motor < 0 || motor > 0x1FFFFFFF)) {
+        throw std::invalid_argument("MotorParams subId requires a physical 29-bit motorId");
+    }
+    motor.get_to(p.motorId);
     j.at("initParam").get_to(p.initParam);
     if (j.contains("slaveId")) {
         j.at("slaveId").get_to(p.slaveId);

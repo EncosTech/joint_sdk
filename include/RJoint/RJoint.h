@@ -4,8 +4,9 @@
 #pragma once
 
 #include <algorithm>
-#include <chrono>
+#include <atomic>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -77,6 +78,7 @@ public:
      * @param limit 关节坐标系下的新限位范围。
      */
     void SetLimit(Range<float> limit) override {
+        std::lock_guard<std::mutex> lock(status_mutex_);
         SetValidatedLimit(limit);
     }
 
@@ -96,20 +98,17 @@ public:
         torque = ClampControl(torque, -maxTor_, maxTor_, "PVT", "torque");
         ApplyReverse(pos, spd, torque);
 
-        const float motor_pos = ReadControlMotorPosition(1);
-        const bool feedback_available = std::isfinite(motor_pos);
-        LogProtection("PVT", "position feedback unavailable; FullBrake", !feedback_available);
-        const bool hold_at_limit =
-            feedback_available && ShouldHoldPVTAtLimit(motor_pos, pos, spd, torque);
+        const auto motor_pos = ReadControlMotorPosition("PVT");
+        if (!motor_pos) {
+            return;
+        }
+        const bool hold_at_limit = ShouldHoldPVTAtLimit(limit_, *motor_pos, pos, spd, torque);
         LogProtection("PVT", "outward position limit; position hold", hold_at_limit);
-        if (!feedback_available) {
-            Stop(MotorStopMode::FullBrake, 0.0f, 1);
-            return;
-        }
         if (hold_at_limit) {
-            SendLimitHold(motor_pos, 1);
+            SendLimitHold(*motor_pos, 1);
             return;
         }
+        pos -= position_offset_.load();
         const auto ranges = motor_->GetProperties();
         motor_->PVTControl<0>(
             ClampControl(kp, ranges.kp.min, ranges.kp.max, "PVT", "motor kp"),
@@ -120,7 +119,7 @@ public:
     }
 
     /**
-     * @brief 执行旋转关节位置控制。
+     * @brief 执行旋转关节位置控制。与其他运动控制共用缓存反馈保护。
      * @param pos 目标位置，单位 rad，关节坐标系。
      * @param spd 速度上限，单位 rad/s；<=0 时使用关节最大速度。
      * @param current 电流上限，单位 A；<=0 时按最大扭矩和 kt 计算。
@@ -139,8 +138,9 @@ public:
         if (current <= 0 || current > maxCur_)
             current = maxCur_;
 
-        ClampPosition(pos);
-        motor_->PosControl<0>(pos, spd, current, feedback);
+        if (ReadControlMotorPosition("PosControl")) {
+            SendPosition(pos, spd, current, feedback);
+        }
     }
 
     /**
@@ -160,12 +160,14 @@ public:
             current = maxCur_;
         spd = ClampControl(spd, -maxSpd_, maxSpd_, "SpdControl", "speed");
 
-        const float motor_pos = ReadControlMotorPosition(feedback);
-        const bool hold_at_limit =
-            !std::isnan(motor_pos) && ShouldHoldDynamicAtLimit(motor_pos, spd);
+        const auto motor_pos = ReadControlMotorPosition("SpdControl");
+        if (!motor_pos) {
+            return;
+        }
+        const bool hold_at_limit = ShouldHoldDynamicAtLimit(*motor_pos, spd);
         LogProtection("SpdControl", "outward position limit; position hold", hold_at_limit);
         if (hold_at_limit) {
-            SendLimitHold(motor_pos, feedback);
+            SendLimitHold(*motor_pos, feedback);
             return;
         }
         motor_->SpdControl<0>(spd, current, feedback);
@@ -184,12 +186,14 @@ public:
             current = -current;
         current = ClampControl(current, -maxCur_, maxCur_, "CurControl", "current");
 
-        const float motor_pos = ReadControlMotorPosition(feedback);
-        const bool hold_at_limit =
-            !std::isnan(motor_pos) && ShouldHoldDynamicAtLimit(motor_pos, current);
+        const auto motor_pos = ReadControlMotorPosition("CurControl");
+        if (!motor_pos) {
+            return;
+        }
+        const bool hold_at_limit = ShouldHoldDynamicAtLimit(*motor_pos, current);
         LogProtection("CurControl", "outward position limit; position hold", hold_at_limit);
         if (hold_at_limit) {
-            SendLimitHold(motor_pos, feedback);
+            SendLimitHold(*motor_pos, feedback);
             return;
         }
         motor_->CurControl<0>(current, feedback);
@@ -208,12 +212,14 @@ public:
             torque = -torque;
         torque = ClampControl(torque, -maxTor_, maxTor_, "TorControl", "torque");
 
-        const float motor_pos = ReadControlMotorPosition(feedback);
-        const bool hold_at_limit =
-            !std::isnan(motor_pos) && ShouldHoldDynamicAtLimit(motor_pos, torque);
+        const auto motor_pos = ReadControlMotorPosition("TorControl");
+        if (!motor_pos) {
+            return;
+        }
+        const bool hold_at_limit = ShouldHoldDynamicAtLimit(*motor_pos, torque);
         LogProtection("TorControl", "outward position limit; position hold", hold_at_limit);
         if (hold_at_limit) {
-            SendLimitHold(motor_pos, feedback);
+            SendLimitHold(*motor_pos, feedback);
             return;
         }
         motor_->TorControl<0>(torque, feedback);
@@ -268,8 +274,8 @@ public:
     float PosAsOffset(int dir) override {
         if (reverse_)
             dir = -dir;
-        float motorPos = ReadMotorPosition(false);
-        if (std::isnan(motorPos))
+        float motorPos = CorrectMotorPosition(ReadMotorPosition(false));
+        if (!std::isfinite(motorPos))
             return std::nanf("");
         float limitPos = (dir > 0 ? limit_.max : limit_.min);
         float offset = motorPos - limitPos;
@@ -295,16 +301,7 @@ public:
             }
             return std::nullopt;
         }
-        const float kt = motor_->GetProperties().kt;
-        float dir = reverse_ ? -1.f : 1.f;
-        JointStatus joint_status{};
-        joint_status.pos = dir * status->position;
-        joint_status.spd = dir * status->speed;
-        joint_status.tor = dir * status->current * kt;
-        joint_status.mosTemperature = status->mos_temperature;
-        joint_status.motorTemperature = status->motor_temperature;
-        joint_status.error = status->error;
-        return joint_status;
+        return ToJointStatus(*status, motor_->GetProperties().kt);
     }
 
     /**
@@ -323,7 +320,9 @@ public:
      * @return 电机坐标系下的位置，单位 rad。
      */
     float GetMotorPosition(bool read_cache = true, int life_cycle_deduction = 0) {
-        return ReadMotorPosition(read_cache, life_cycle_deduction);
+        const float raw = ReadMotorPosition(read_cache, life_cycle_deduction);
+        ResolvePositionOffset(raw);
+        return raw;
     }
 
     /**
@@ -331,7 +330,7 @@ public:
      * @return 关节坐标系的位置
      */
     float GetReversedPosition() {
-        float pos = ReadMotorPosition();
+        float pos = CorrectMotorPosition(ReadMotorPosition());
         return reverse_ ? -pos : pos;
     }
 
@@ -389,16 +388,60 @@ protected:
     std::mutex status_mutex_;
     std::function<void(const JointStatus&)> status_callback_;
 
+    // NaN 表示尚未确定。只在首次解析时与 SetLimit 互斥，运行中沿用电机的连续反馈。
+    std::atomic<float> position_offset_{std::numeric_limits<float>::quiet_NaN()};
+
+    // 仅用于保护保持。缓存过期后仍保留最后的电机原始实测位置。
+    std::atomic<float> last_raw_position_{std::numeric_limits<float>::quiet_NaN()};
+    std::atomic<unsigned> missing_cycles_{0};
+    static constexpr unsigned kRecoveryCycles = 10;
+
+    float ResolvePositionOffset(float raw_pos) {
+        constexpr double kTurn = 6.28318530717958647692;
+        float offset = position_offset_.load();
+        if (std::isfinite(offset) || !std::isfinite(raw_pos)) {
+            return offset;
+        }
+        std::lock_guard<std::mutex> lock(status_mutex_);
+        offset = position_offset_.load();
+        if (std::isfinite(offset)) {
+            return offset;
+        }
+        if (limit_.max - limit_.min >= static_cast<float>(kTurn)) {
+            offset = 0.f;
+        } else {
+            // limit_ 已按 reverse 转到电机方向。选择最靠近限位中心的等效角。
+            const double center = (static_cast<double>(limit_.min) + limit_.max) / 2;
+            offset = static_cast<float>(std::round((center - raw_pos) / kTurn) * kTurn);
+        }
+        // 首帧可能来自注册回调之前就存在的缓存。
+        last_raw_position_.store(raw_pos);
+        position_offset_.store(offset);
+        return offset;
+    }
+
+    float CorrectMotorPosition(float raw_pos) {
+        return raw_pos + ResolvePositionOffset(raw_pos);
+    }
+
+    JointStatus ToJointStatus(const MotorStatus& status, float kt) {
+        const float dir = reverse_ ? -1.f : 1.f;
+        JointStatus result{};
+        result.pos = dir * CorrectMotorPosition(status.position);
+        result.spd = dir * status.speed;
+        result.tor = dir * status.current * kt;
+        result.mosTemperature = status.mos_temperature;
+        result.motorTemperature = status.motor_temperature;
+        result.error = status.error;
+        return result;
+    }
+
     void InstallStatusDispatcher(float kt) {
-        const bool rev = reverse_;
-        motor_->SetOnStatus([this, kt, rev](const MotorStatus& s) {
-            JointStatus joint_status{};
-            joint_status.pos = rev ? -s.position : s.position;
-            joint_status.spd = rev ? -s.speed : s.speed;
-            joint_status.tor = rev ? -s.current * kt : s.current * kt;
-            joint_status.mosTemperature = s.mos_temperature;
-            joint_status.motorTemperature = s.motor_temperature;
-            joint_status.error = s.error;
+        motor_->SetOnStatus([this, kt](const MotorStatus& s) {
+            const auto joint_status = ToJointStatus(s, kt);
+            if (std::isfinite(s.position)) {
+                last_raw_position_.store(s.position);
+            }
             RecordStatusForLog(joint_status);
             std::function<void(const JointStatus&)> callback;
             {
@@ -449,19 +492,6 @@ protected:
                            "position");
     }
 
-    bool ShouldHoldPVTAtLimit(float current_pos, float target_pos, float target_spd,
-                              float target_effort) const {
-        const float lower = limit_.min + kLimitSlack;
-        const float upper = limit_.max - kLimitSlack;
-        if (current_pos <= lower) {
-            return target_pos < current_pos || target_spd < 0.0f || target_effort < 0.0f;
-        }
-        if (current_pos >= upper) {
-            return target_pos > current_pos || target_spd > 0.0f || target_effort > 0.0f;
-        }
-        return false;
-    }
-
     bool ShouldHoldDynamicAtLimit(float current_pos, float command) const {
         const float lower = limit_.min + kLimitSlack;
         const float upper = limit_.max - kLimitSlack;
@@ -474,24 +504,67 @@ protected:
         return false;
     }
 
-    /// @brief 按当前位置发位置保持命令；限位保护日志点由调用方记录
-    void SendLimitHold(float current_pos, int feedback) {
-        PosControl(reverse_ ? -current_pos : current_pos, maxSpd_, maxCur_, feedback);
+    // 正常位控和保护保持共用限位与整圈偏移，保护下发不能再次检查缓存。
+    void SendPosition(float pos, float spd, float current, int feedback) {
+        ClampPosition(pos);
+        motor_->PosControl<0>(pos - position_offset_.load(), spd, current, feedback);
     }
 
-    /** @brief 控制前读取位置；反馈异常时先尝试制动再传播原始异常。 */
-    float ReadControlMotorPosition(int feedback) {
+    void SendLimitHold(float current_pos, int feedback) {
+        RecordPosCommandForLog(reverse_ ? -current_pos : current_pos, maxSpd_, maxCur_, feedback);
+        SendPosition(current_pos, maxSpd_, maxCur_, feedback);
+    }
+
+    /** @brief 每次运动控制只检查一次缓存。首次缺失即保护，再缺失 10 个周期后抛异常。 */
+    std::optional<float> ReadControlMotorPosition(const char* mode) {
+        constexpr auto kHold = "position feedback unavailable; position hold";
+        constexpr auto kBrake = "position feedback unavailable; no known position; FullBrake";
+        constexpr auto kTimeout = "position feedback timeout after 10 recovery cycles";
+        std::optional<MotorStatus> status;
         try {
-            return ReadMotorPosition();
+            status = motor_->GetStatus(0);
         } catch (...) {
-            WarnProtection("feedback", "position read failed; FullBrake");
+            WarnProtection(mode, "position read failed; FullBrake");
             try {
-                Stop(MotorStopMode::FullBrake, 0.0f, feedback);
+                Stop(MotorStopMode::FullBrake);
             } catch (...) {
                 // Preserve the original feedback error even if transport also fails to stop.
             }
             throw;
         }
+        const float pos = status ? CorrectMotorPosition(status->position)
+                                 : std::numeric_limits<float>::quiet_NaN();
+        if (std::isfinite(pos)) {
+            if (missing_cycles_.load() != 0) {
+                missing_cycles_.store(0);
+                LogProtection(mode, kHold, false);
+                LogProtection(mode, kBrake, false);
+                LogProtection(mode, kTimeout, false);
+            }
+            return pos;
+        }
+
+        const auto cycle = missing_cycles_.load();
+        const bool timeout = cycle >= kRecoveryCycles;
+        if (!timeout) {
+            ++missing_cycles_;
+        }
+        const float last = CorrectMotorPosition(last_raw_position_.load());
+        const bool can_hold = std::isfinite(last);
+        LogProtection(mode, kHold, can_hold);
+        LogProtection(mode, kBrake, !can_hold);
+        // 即使原命令未请求反馈，保护帧也请求位置反馈，不同步等待回包。
+        if (can_hold) {
+            SendLimitHold(last, 1);
+        } else {
+            Stop(MotorStopMode::FullBrake, 0, 1);
+        }
+        if (timeout) {
+            LogProtection(mode, kTimeout, true);
+            throw JointException(JointError::kPositionFeedbackTimeout,
+                                 GetProtectionName() + ": " + kTimeout);
+        }
+        return std::nullopt;
     }
 
     /**
@@ -501,14 +574,18 @@ protected:
      * @return 电机坐标系下的位置，单位 rad。
      */
     float ReadMotorPosition(bool read_cache = true, int life_cycle_deduction = 0) {
-        if (!read_cache) {
-            return motor_->GetParameter<MotorParameter::Position>();
+        if (read_cache) {
+            const auto status = motor_->GetStatus(life_cycle_deduction);
+            if (status && std::isfinite(status->position)) {
+                return status->position;
+            }
         }
-        auto status = motor_->GetStatus(life_cycle_deduction);
-        if (!status || std::isnan(status->position)) {
-            return motor_->GetParameter<MotorParameter::Position>();
+        // 仅显式读位置与校准接口允许同步查询，控制路径不得调用此方法。
+        const float raw = motor_->GetParameter<MotorParameter::Position>();
+        if (std::isfinite(raw)) {
+            last_raw_position_.store(raw);
         }
-        return status->position;
+        return raw;
     }
 };
 

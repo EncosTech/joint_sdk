@@ -23,6 +23,7 @@
 #include "DoubleCoupleJoint/DoubleCoupleJoint.h"
 #include "RJoint/ContinuousJoint.h"
 #include "RJoint/RJoint.h"
+#include "RJoint/SteeringJoint.h"
 #include "adapter/fake_adapter_control.h"
 #include "bus/bus.h"
 #include "encos/encos_driver.h"
@@ -284,15 +285,16 @@ public:
         if (!bus) {
             throw std::invalid_argument("Cannot find bus: " + std::to_string(bus_index));
         }
+        const int motor_index = motor_params.MotorIndex();
         auto motor = std::visit(
-            [&bus, &motor_params](auto&& arg) -> Motor* {
+            [&bus, motor_index](auto&& arg) -> Motor* {
                 using T = std::decay_t<decltype(arg)>;
                 if constexpr (std::is_same_v<T, MotorInitAuto>) {
-                    return RawMotor(bus->GetMotor(motor_params.motorId));
+                    return RawMotor(bus->GetMotor(motor_index));
                 } else if constexpr (std::is_same_v<T, MotorInitModel>) {
-                    return RawMotor(bus->GetMotor(motor_params.motorId, arg.model));
+                    return RawMotor(bus->GetMotor(motor_index, arg.model));
                 } else if constexpr (std::is_same_v<T, MotorInitParams>) {
-                    return RawMotor(bus->GetMotor(motor_params.motorId, arg.ranges));
+                    return RawMotor(bus->GetMotor(motor_index, arg.ranges));
                 } else {
                     static_assert(AlwaysFalse<T>::value, "Unsupported motor init type");
                     return nullptr;
@@ -300,8 +302,7 @@ public:
             },
             motor_params.initParam);
         if (!motor) {
-            throw std::invalid_argument("Cannot find motor: " +
-                                        std::to_string(motor_params.motorId));
+            throw std::invalid_argument("Cannot find motor: " + std::to_string(motor_index));
         }
         if (motor_params.canfd) {
             motor->EnableCanFd();
@@ -630,7 +631,7 @@ protected:
             bus->SetSyncMode(sync_mode_enabled_);
         }
         MotorUniqueId id{motor_params.AdapterIdentityKey(), motor_params.BusIndex(),
-                         motor_params.motorId};
+                         motor_params.MotorIndex()};
         const auto [it, inserted] = motors_.emplace(std::move(id), motor);
         if (inserted && !log_path_.empty()) {
             motor->EnableLog(MotorLogBaseName(it->first, adapters_.size() > 1).string());
@@ -727,6 +728,10 @@ protected:
         }
         if (auto continuous_joint = std::dynamic_pointer_cast<ContinuousJoint>(joint)) {
             SetMotorCanFd(continuous_joint->motor_, enabled);
+            return;
+        }
+        if (auto steering = std::dynamic_pointer_cast<SteeringJoint>(joint)) {
+            SetMotorCanFd(steering->motor_, enabled);
             return;
         }
         if (auto master_joint = std::dynamic_pointer_cast<MasterJoint>(joint)) {
@@ -864,7 +869,7 @@ private:
     }
 };
 
-/// 默认关节管理器类型（支持 RJoint、ContinuousJoint 和 DoubleCoupleJoint）
-using DefaultJointManager = JointManager<RJoint, ContinuousJoint, DoubleCoupleJoint>;
+/// 默认关节管理器类型（支持 RJoint、ContinuousJoint、DoubleCoupleJoint 和 SteeringJoint）
+using DefaultJointManager = JointManager<RJoint, ContinuousJoint, DoubleCoupleJoint, SteeringJoint>;
 
 }  // namespace encos

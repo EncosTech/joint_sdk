@@ -6,6 +6,7 @@ import {
   createJointRuntime,
   EncosWasmError,
   FakeCommandKind,
+  FakeReplyMode,
   JointError,
   LogLevel,
   MotorModel,
@@ -226,17 +227,19 @@ describe('JointManager type system', () => {
     runtime.dispose()
   })
 
-  it('exposes all three joint types', async () => {
+  it('exposes all joint types', async () => {
     const types = manager.getAvailableJointTypes()
     expect(types).toContain('RJoint')
     expect(types).toContain('ContinuousJoint')
+    expect(types).toContain('SteeringJoint')
     expect(types).toContain('DoubleCoupleJoint')
   })
 
-  it('returns parseable schemas for all three joint types', async () => {
+  it('returns parseable schemas for all joint types', async () => {
     const schema = manager.getJointSchema()
     expect(schema).toHaveProperty('RJoint')
     expect(schema).toHaveProperty('ContinuousJoint')
+    expect(schema).toHaveProperty('SteeringJoint')
     expect(schema).toHaveProperty('DoubleCoupleJoint')
     const r = schema.RJoint as Record<string, unknown>
     const continuous = schema.ContinuousJoint as Record<string, unknown>
@@ -465,6 +468,38 @@ describe('RJoint runtime controls', () => {
         mosTemperature: 25,
       })
     }))
+})
+
+it('keeps steering targets on the nearest turn and forwards every MIT mode to the motor', async () => {
+  const runtime = await createJointRuntime()
+  const manager = await createManager(runtime)
+  try {
+    const joint = await manager.addJoint({ ...continuousJointDef('steer'), type: 'SteeringJoint' })
+    const fake = manager.fake!
+    fake.injectFeedback(BUS_ID, 1, {
+      position: Math.PI - 0.1, speed: 0, current: 0, motorTemperature: 25, mosTemperature: 25,
+    })
+    fake.setReplyMode(FakeReplyMode.Automatic)
+    fake.clearCommandRecords()
+    const speeds: number[] = []
+    joint.setOnStatus(s => speeds.push(s.spd))
+    await joint.posControl(-Math.PI + 0.1, 1, 1, 1)
+    expect(fake.getPosCommand(0).position).toBeCloseTo(Math.PI + 0.1, 4)
+    expect(fake.getPosCommand(0).feedbackType).toBe(2)
+    expect(joint.getStatus()!.pos).toBeCloseTo(-Math.PI + 0.1, 4)
+    expect(joint.getStatus()!.spd).toBeNaN()
+    expect(manager.getStatus().steer!.mosTemperature).toBeNaN()
+    expect(speeds[0]).toBeNaN()
+    for (const mode of [0, 1, 2]) {
+      await joint.pvtControl(10, 1, -Math.PI + 0.2, 1, 0, mode)
+      expect(fake.getPVTCommand(mode + 1).position).toBeCloseTo(Math.PI + 0.2, 3)
+      expect(joint.getStatus()!.spd).toBeCloseTo(1, 1)
+    }
+    await expectEncosError(() => joint.setLimit({ min: -1, max: 1 }), 5, JointError.SteeringJointUnsupportedOperation)
+  } finally {
+    manager.dispose()
+    runtime.dispose()
+  }
 })
 
 describe('ContinuousJoint runtime controls', () => {
@@ -1231,11 +1266,21 @@ describe('Fake tools and records', () => {
     expect(manager.fake!.getLastCommand()).toBeNull()
   })
 
-  it('keeps command records across multiple controls', async () => {
-    manager.fake!.clearCommandRecords()
-    await joint.posControl(0.1, 1, 1, 1)
-    await joint.spdControl(0.2, 1, 1)
-    expect(manager.fake!.getCommandCount()).toBe(2)
+  it('brakes without a position query and reports a timeout after ten recovery cycles', async () => {
+    const fake = manager.fake!
+    fake.setReplyMode(FakeReplyMode.Manual)
+    fake.clearCommandRecords()
+    try {
+      for (let i = 0; i < 10; ++i) {
+        await joint.posControl(0.1, 1, 1, 1)
+      }
+      await expectEncosError(() => joint.spdControl(0.2, 1, 1), 5, JointError.PositionFeedbackTimeout)
+      const records = fake.getCommandRecords()
+      expect(records).toHaveLength(11)
+      expect(records.every((record) => record.kind === FakeCommandKind.Stop)).toBe(true)
+    } finally {
+      fake.setReplyMode(FakeReplyMode.Automatic)
+    }
   })
 
   it('provides a motor snapshot for an auto-created motor', async () => {
@@ -1318,7 +1363,30 @@ describe('Adapter creation from JSON and per-motor motorParams', () => {
     positional.dispose()
   })
 
-  it('exposes slaveId and canfd as optional motorParams schema fields', () => {
+  it('routes subId commands to distinct slots, including negative legacy IDs', async () => {
+    const hand = runtime.createJointManager({ adapterType: 'Fake', adapterName: 'hand' })
+    try {
+      for (const subId of [1, 7]) {
+        const def = rJointDef('finger_' + subId)
+        Object.assign(def.config.motorParams, {
+          adapterId: 0, motorId: 101, subId, initParam: { model: 'EC_DEXTEROUS_HAND' },
+        })
+        const joint = await hand.addJoint(def)
+        const address = (subId << 29) | 101
+        expect(hand.fake!.getMotorSnapshot(BUS_ID, address).model).toBe(MotorModel.EC_DEXTEROUS_HAND)
+        joint.getStatus({ autoSend: true, lifeCycleDeduction: 0 })
+        await joint.posControl(0.1 * subId, 1, 1, 1)
+        const command = hand.fake!.getLastCommand()!
+        expect(command.kind).toBe(FakeCommandKind.PosControl)
+        expect(command.motorIndex).toBe(address)
+        expect(command.rawFrameFlags & 6).toBe(6)
+      }
+    } finally {
+      hand.dispose()
+    }
+  })
+
+  it('exposes slaveId, subId and canfd as optional motorParams schema fields', () => {
     const schema = manager.getJointSchema() as Record<string, Record<string, unknown>>
     const definitions = schema.RJoint!.definitions as Record<string, Record<string, unknown>>
     const motorParams = definitions.MotorParams!
@@ -1329,10 +1397,12 @@ describe('Adapter creation from JSON and per-motor motorParams', () => {
         slaveId: expect.anything(),
         busId: expect.anything(),
         motorId: expect.anything(),
+        subId: expect.objectContaining({ type: 'integer', minimum: 0, maximum: 7 }),
         canfd: expect.anything(),
         initParam: expect.anything(),
       }),
     )
+    expect(motorParams.required as string[]).not.toContain('subId')
     expect(motorParams.required as string[]).not.toContain('slaveId')
     expect(motorParams.required as string[]).not.toContain('canfd')
     // adapterId 同时接受名称字符串与建立顺序索引

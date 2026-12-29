@@ -4,6 +4,16 @@
     "definitions": {
       "MotorParams": {
         "description": "Motor initialization parameters",
+        "if": {
+          "properties": {
+            "subId": {
+              "minimum": 1
+            }
+          },
+          "required": [
+            "subId"
+          ]
+        },
         "properties": {
           "adapterId": {
             "description": "Adapter reference: an integer selects the adapter by creation order, a string selects it by name",
@@ -104,7 +114,20 @@
                       "EC_A8116_H32_100",
                       "EC_DEXTEROUS_HAND",
                       "EC_A10015_P2_24",
-                      "EC_A8116_H32_100_B"
+                      "EC_A8116_H32_100_B",
+                      "EC_A6416_H25_100_B",
+                      "EC_A6416_H25_100_B_72V",
+                      "EC_A8116_H32_100_B_72V",
+                      "EC_A10010_P2_16_72V",
+                      "EC_A10015_P2_16_72V",
+                      "EC_A10020_P2_16_72V",
+                      "EC_A10010_P2_24_72V",
+                      "EC_A10015_P2_24_72V",
+                      "EC_A6408_P2_30_25H",
+                      "EC_A6408_P2_30_25H_72V",
+                      "EC_A6408_P2_30_25HB",
+                      "EC_A6408_P2_30_25HB_72V",
+                      "EC_A6416_P2_16H"
                     ],
                     "type": "string"
                   }
@@ -167,6 +190,13 @@
           "slaveId": {
             "description": "Slave ID on the network; combined with busId as slaveId << 16 | busId",
             "type": "integer"
+          },
+          "subId": {
+            "default": 0,
+            "description": "Sub-motor slot (1-7). Zero preserves motorId as supplied.",
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -175,6 +205,14 @@
           "motorId",
           "initParam"
         ],
+        "then": {
+          "properties": {
+            "motorId": {
+              "maximum": 536870911,
+              "minimum": 0
+            }
+          }
+        },
         "type": "object"
       },
       "Range": {
@@ -288,6 +326,16 @@
       },
       "MotorParams": {
         "description": "Motor initialization parameters",
+        "if": {
+          "properties": {
+            "subId": {
+              "minimum": 1
+            }
+          },
+          "required": [
+            "subId"
+          ]
+        },
         "properties": {
           "adapterId": {
             "description": "Adapter reference: an integer selects the adapter by creation order, a string selects it by name",
@@ -388,7 +436,20 @@
                       "EC_A8116_H32_100",
                       "EC_DEXTEROUS_HAND",
                       "EC_A10015_P2_24",
-                      "EC_A8116_H32_100_B"
+                      "EC_A8116_H32_100_B",
+                      "EC_A6416_H25_100_B",
+                      "EC_A6416_H25_100_B_72V",
+                      "EC_A8116_H32_100_B_72V",
+                      "EC_A10010_P2_16_72V",
+                      "EC_A10015_P2_16_72V",
+                      "EC_A10020_P2_16_72V",
+                      "EC_A10010_P2_24_72V",
+                      "EC_A10015_P2_24_72V",
+                      "EC_A6408_P2_30_25H",
+                      "EC_A6408_P2_30_25H_72V",
+                      "EC_A6408_P2_30_25HB",
+                      "EC_A6408_P2_30_25HB_72V",
+                      "EC_A6416_P2_16H"
                     ],
                     "type": "string"
                   }
@@ -451,6 +512,13 @@
           "slaveId": {
             "description": "Slave ID on the network; combined with busId as slaveId << 16 | busId",
             "type": "integer"
+          },
+          "subId": {
+            "default": 0,
+            "description": "Sub-motor slot (1-7). Zero preserves motorId as supplied.",
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -459,6 +527,14 @@
           "motorId",
           "initParam"
         ],
+        "then": {
+          "properties": {
+            "motorId": {
+              "maximum": 536870911,
+              "minimum": 0
+            }
+          }
+        },
         "type": "object"
       },
       "Point3": {
@@ -562,6 +638,16 @@
     "definitions": {
       "MotorParams": {
         "description": "Motor initialization parameters",
+        "if": {
+          "properties": {
+            "subId": {
+              "minimum": 1
+            }
+          },
+          "required": [
+            "subId"
+          ]
+        },
         "properties": {
           "adapterId": {
             "description": "Adapter reference: an integer selects the adapter by creation order, a string selects it by name",
@@ -662,7 +748,20 @@
                       "EC_A8116_H32_100",
                       "EC_DEXTEROUS_HAND",
                       "EC_A10015_P2_24",
-                      "EC_A8116_H32_100_B"
+                      "EC_A8116_H32_100_B",
+                      "EC_A6416_H25_100_B",
+                      "EC_A6416_H25_100_B_72V",
+                      "EC_A8116_H32_100_B_72V",
+                      "EC_A10010_P2_16_72V",
+                      "EC_A10015_P2_16_72V",
+                      "EC_A10020_P2_16_72V",
+                      "EC_A10010_P2_24_72V",
+                      "EC_A10015_P2_24_72V",
+                      "EC_A6408_P2_30_25H",
+                      "EC_A6408_P2_30_25H_72V",
+                      "EC_A6408_P2_30_25HB",
+                      "EC_A6408_P2_30_25HB_72V",
+                      "EC_A6416_P2_16H"
                     ],
                     "type": "string"
                   }
@@ -725,6 +824,13 @@
           "slaveId": {
             "description": "Slave ID on the network; combined with busId as slaveId << 16 | busId",
             "type": "integer"
+          },
+          "subId": {
+            "default": 0,
+            "description": "Sub-motor slot (1-7). Zero preserves motorId as supplied.",
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -733,6 +839,14 @@
           "motorId",
           "initParam"
         ],
+        "then": {
+          "properties": {
+            "motorId": {
+              "maximum": 536870911,
+              "minimum": 0
+            }
+          }
+        },
         "type": "object"
       },
       "Range": {
@@ -783,14 +897,21 @@
     "title": "RJoint Config",
     "type": "object"
   },
-  "ControlConfig": {
+  "SteeringJoint": {
     "$schema": "http://json-schema.org/draft-07/schema#",
-    "title": "joint_sdk control.json",
-    "description": "Extract this entry as the schema document before validating a full control.json. Structural validation does not check hardware, reference resolution, joint uniqueness, or closed-chain pairing.",
-    "type": "object",
     "definitions": {
       "MotorParams": {
         "description": "Motor initialization parameters",
+        "if": {
+          "properties": {
+            "subId": {
+              "minimum": 1
+            }
+          },
+          "required": [
+            "subId"
+          ]
+        },
         "properties": {
           "adapterId": {
             "description": "Adapter reference: an integer selects the adapter by creation order, a string selects it by name",
@@ -891,7 +1012,20 @@
                       "EC_A8116_H32_100",
                       "EC_DEXTEROUS_HAND",
                       "EC_A10015_P2_24",
-                      "EC_A8116_H32_100_B"
+                      "EC_A8116_H32_100_B",
+                      "EC_A6416_H25_100_B",
+                      "EC_A6416_H25_100_B_72V",
+                      "EC_A8116_H32_100_B_72V",
+                      "EC_A10010_P2_16_72V",
+                      "EC_A10015_P2_16_72V",
+                      "EC_A10020_P2_16_72V",
+                      "EC_A10010_P2_24_72V",
+                      "EC_A10015_P2_24_72V",
+                      "EC_A6408_P2_30_25H",
+                      "EC_A6408_P2_30_25H_72V",
+                      "EC_A6408_P2_30_25HB",
+                      "EC_A6408_P2_30_25HB_72V",
+                      "EC_A6416_P2_16H"
                     ],
                     "type": "string"
                   }
@@ -954,6 +1088,13 @@
           "slaveId": {
             "description": "Slave ID on the network; combined with busId as slaveId << 16 | busId",
             "type": "integer"
+          },
+          "subId": {
+            "default": 0,
+            "description": "Sub-motor slot (1-7). Zero preserves motorId as supplied.",
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -962,6 +1103,276 @@
           "motorId",
           "initParam"
         ],
+        "then": {
+          "properties": {
+            "motorId": {
+              "maximum": 536870911,
+              "minimum": 0
+            }
+          }
+        },
+        "type": "object"
+      },
+      "Range": {
+        "properties": {
+          "max": {
+            "type": "number"
+          },
+          "min": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "min",
+          "max"
+        ],
+        "type": "object"
+      }
+    },
+    "properties": {
+      "maxSpd": {
+        "description": "Maximum speed",
+        "type": "number"
+      },
+      "maxTor": {
+        "description": "Maximum torque",
+        "type": "number"
+      },
+      "motorParams": {
+        "$ref": "#/definitions/MotorParams",
+        "description": "Motor initialization parameters"
+      },
+      "reverse": {
+        "description": "Reverse direction",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "motorParams",
+      "maxSpd",
+      "maxTor",
+      "reverse"
+    ],
+    "title": "SteeringJoint Config",
+    "type": "object"
+  },
+  "ControlConfig": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "joint_sdk control.json",
+    "description": "Extract this entry as the schema document before validating a full control.json. Structural validation does not check hardware, reference resolution, joint uniqueness, or closed-chain pairing.",
+    "type": "object",
+    "definitions": {
+      "MotorParams": {
+        "description": "Motor initialization parameters",
+        "if": {
+          "properties": {
+            "subId": {
+              "minimum": 1
+            }
+          },
+          "required": [
+            "subId"
+          ]
+        },
+        "properties": {
+          "adapterId": {
+            "description": "Adapter reference: an integer selects the adapter by creation order, a string selects it by name",
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "busId": {
+            "description": "Bus ID",
+            "type": "integer"
+          },
+          "canfd": {
+            "description": "Enable CAN FD frames for this motor; the global switch takes precedence",
+            "type": "boolean"
+          },
+          "initParam": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "description": "Auto initialization",
+                "properties": {},
+                "type": "object"
+              },
+              {
+                "description": "Initialize by motor model",
+                "properties": {
+                  "model": {
+                    "enum": [
+                      "EC_A2806_P2",
+                      "EC_A2806_P2_72V",
+                      "EC_A4310_P2",
+                      "EC_A4310_P2_72V",
+                      "EC_A4315_P2",
+                      "EC_A4315_P2_72V",
+                      "EC_A6408_P2",
+                      "EC_A6408_P2_72V",
+                      "EC_A6416_P2",
+                      "EC_A6416_P2_72V",
+                      "EC_A8112_P1",
+                      "EC_A8112_P1_72V",
+                      "EC_A8116_P1",
+                      "EC_A8116_P1_72V",
+                      "EC_A10020_P1_12",
+                      "EC_A10020_P1_12_72V",
+                      "EC_A10020_P1_6",
+                      "EC_A10020_P1_6_72V",
+                      "EC_A13720_P1",
+                      "EC_A13720_P1_72V",
+                      "EC_A13715_P1",
+                      "EC_A13715_P1_72V",
+                      "EC_A4310_P2_H",
+                      "EC_A4310_P2_H_72V",
+                      "EC_A6408_P2_16H",
+                      "EC_A6408_P2_16H_72V",
+                      "EC_A6408_P2_32H",
+                      "EC_A6408_P2_32H_72V",
+                      "EC_A6408_P2_32HB",
+                      "EC_A6408_P2_32HB_72V",
+                      "EC_A6416_P2_H",
+                      "EC_A6416_P2_H_72V",
+                      "EC_A8112_P1_H",
+                      "EC_A8112_P1_H_72V",
+                      "EC_A8116_P1_H",
+                      "EC_A8116_P1_H_72V",
+                      "EC_A10010_P2",
+                      "EC_A10010_P2_72V",
+                      "EC_A10020_P2",
+                      "EC_A10020_P2_72V",
+                      "EC_A10010_P2_16",
+                      "EC_A10015_P2_16",
+                      "EC_A10020_P2_16",
+                      "EC_A10010_P2_24",
+                      "EC_A10020_P2_24",
+                      "EC_A10020_P2_24_72V",
+                      "EC_A3814_H14",
+                      "EC_A3814_H14_72V",
+                      "EC_A5013_H17",
+                      "EC_A5013_H17_72V",
+                      "EC_A6013_H20",
+                      "EC_A6013_H20_72V",
+                      "EC_A4310_P2_36H_ABC",
+                      "EC_A10320_P2",
+                      "EC_A10320_P2_72V",
+                      "EC_A7520_P2",
+                      "EC_A7520_P2_72V",
+                      "EC_A5016_P2_17H",
+                      "EC_A5020_P2",
+                      "EC_A5025_P2",
+                      "EC_A7216_P2",
+                      "EC_A7220_P2",
+                      "EC_A7225_P2",
+                      "EC_A9016_P2",
+                      "EC_A9020_P2",
+                      "EC_A9025_P2",
+                      "EC_A10820_P2",
+                      "EC_A10825_P2",
+                      "EC_A8116_H32_100",
+                      "EC_DEXTEROUS_HAND",
+                      "EC_A10015_P2_24",
+                      "EC_A8116_H32_100_B",
+                      "EC_A6416_H25_100_B",
+                      "EC_A6416_H25_100_B_72V",
+                      "EC_A8116_H32_100_B_72V",
+                      "EC_A10010_P2_16_72V",
+                      "EC_A10015_P2_16_72V",
+                      "EC_A10020_P2_16_72V",
+                      "EC_A10010_P2_24_72V",
+                      "EC_A10015_P2_24_72V",
+                      "EC_A6408_P2_30_25H",
+                      "EC_A6408_P2_30_25H_72V",
+                      "EC_A6408_P2_30_25HB",
+                      "EC_A6408_P2_30_25HB_72V",
+                      "EC_A6416_P2_16H"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "model"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Initialize with custom PVT ranges",
+                "properties": {
+                  "ranges": {
+                    "properties": {
+                      "current": {
+                        "$ref": "#/definitions/Range"
+                      },
+                      "kd": {
+                        "$ref": "#/definitions/Range"
+                      },
+                      "kp": {
+                        "$ref": "#/definitions/Range"
+                      },
+                      "kt": {
+                        "type": "number"
+                      },
+                      "position": {
+                        "$ref": "#/definitions/Range"
+                      },
+                      "speed": {
+                        "$ref": "#/definitions/Range"
+                      },
+                      "torque": {
+                        "$ref": "#/definitions/Range"
+                      }
+                    },
+                    "required": [
+                      "kp",
+                      "kd",
+                      "position",
+                      "speed",
+                      "torque",
+                      "current",
+                      "kt"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "ranges"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "motorId": {
+            "description": "Motor ID on the bus",
+            "type": "integer"
+          },
+          "slaveId": {
+            "description": "Slave ID on the network; combined with busId as slaveId << 16 | busId",
+            "type": "integer"
+          },
+          "subId": {
+            "default": 0,
+            "description": "Sub-motor slot (1-7). Zero preserves motorId as supplied.",
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "adapterId",
+          "busId",
+          "motorId",
+          "initParam"
+        ],
+        "then": {
+          "properties": {
+            "motorId": {
+              "maximum": 536870911,
+              "minimum": 0
+            }
+          }
+        },
         "type": "object"
       },
       "Range": {
@@ -1266,8 +1677,55 @@
               "type",
               "config"
             ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "const": "SteeringJoint"
+              },
+              "config": {
+                "$ref": "#/definitions/SteeringJointConfig"
+              }
+            },
+            "required": [
+              "name",
+              "type",
+              "config"
+            ]
           }
         ]
+      },
+      "SteeringJointConfig": {
+        "properties": {
+          "maxSpd": {
+            "description": "Maximum speed",
+            "type": "number"
+          },
+          "maxTor": {
+            "description": "Maximum torque",
+            "type": "number"
+          },
+          "motorParams": {
+            "$ref": "#/definitions/MotorParams",
+            "description": "Motor initialization parameters"
+          },
+          "reverse": {
+            "description": "Reverse direction",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "motorParams",
+          "maxSpd",
+          "maxTor",
+          "reverse"
+        ],
+        "title": "SteeringJoint Config",
+        "type": "object"
       }
     },
     "properties": {

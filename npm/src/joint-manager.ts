@@ -4,7 +4,7 @@
 import type { NativeApi } from './native.js'
 import type { AdapterDefinition, JointDefinition, JointStatus, StatusOptions } from './types.js'
 import type { JointRuntimeImpl } from './runtime.js'
-import { JointWrapper } from './joint.js'
+import { JointWrapper, reviveStatusField } from './joint.js'
 import { FakeJointTools } from './fake-tools.js'
 import { EncosWasmError } from './native.js'
 import { LogLevel } from './constants.js'
@@ -203,7 +203,7 @@ export class JointManagerWrapper {
       options?.autoSend ?? false,
       options?.lifeCycleDeduction ?? 1,
     )
-    return JSON.parse(json) as Record<string, JointStatus>
+    return JSON.parse(json, reviveStatusField) as Record<string, JointStatus>
   }
 
   enableCanFd(): void {

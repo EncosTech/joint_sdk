@@ -19,7 +19,7 @@
 namespace encos {
 namespace {
 
-enum class BrakeJointKind { Rotary, Continuous, Master, Slave };
+enum class BrakeJointKind { Rotary, Continuous, Master, Slave, Steering };
 
 MotorProperties BrakeProperties(bool supported) {
     auto properties = GetMotorModelRanges(MotorModel::EC_A4310_P2);
@@ -61,6 +61,11 @@ protected:
             config.maxSpd = 2.0F;
             config.maxTor = 3.0F;
             joint_ = std::make_shared<RJoint>(config, motor1_);
+        } else if (GetParam() == BrakeJointKind::Steering) {
+            SteeringJoint::Config config{};
+            config.maxSpd = 2.0F;
+            config.maxTor = 3.0F;
+            joint_ = std::make_shared<SteeringJoint>(config, motor1_);
         } else if (GetParam() == BrakeJointKind::Continuous) {
             ContinuousJoint::Config config{};
             config.maxSpd = 2.0F;
@@ -404,7 +409,8 @@ TEST_P(BrakeJointTest, UnsupportedWarningIdentifiesJoint) {
 
 INSTANTIATE_TEST_SUITE_P(AllJointTypes, BrakeJointTest,
                          testing::Values(BrakeJointKind::Rotary, BrakeJointKind::Continuous,
-                                         BrakeJointKind::Master, BrakeJointKind::Slave));
+                                         BrakeJointKind::Master, BrakeJointKind::Slave,
+                                         BrakeJointKind::Steering));
 
 TEST(BrakeJointPairTest, UnpairedSlavePreservesPairingError) {
     auto slave = DoubleCoupleJoint::CreateJoint(BrakeCoupledConfig());

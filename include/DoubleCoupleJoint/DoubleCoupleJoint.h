@@ -156,7 +156,7 @@ public:
      * 根据两个 MotorParams 生成格式为 "adapterKey/bus/motorId|adapterKey/bus/motorId"
      * 的配对键，adapterKey 保留引用类型及名称长度。若两个 MotorParams 指向同一物理电机
      * （adapterId 与合成总线索引
-     * slaveId << 16 | busId、motorId 均相同），则返回空字符串以拒绝自身配对。
+     * slaveId << 16 | busId、逻辑电机地址均相同），则返回空字符串以拒绝自身配对。
      *
      * @note adapterId 按取值比较：索引引用与名称引用即使解析到同一个适配器也判为
      * 不同，同一对电机的两份配置必须使用同一种引用形式。
@@ -167,13 +167,14 @@ public:
      * @return 配对键；两个参数指向同一物理电机时返回空字符串。
      */
     static std::string MakePairKey(const MotorParams& a, const MotorParams& b) {
-        if (a.adapterId == b.adapterId && a.BusIndex() == b.BusIndex() && a.motorId == b.motorId) {
+        if (a.adapterId == b.adapterId && a.BusIndex() == b.BusIndex() &&
+            a.MotorIndex() == b.MotorIndex()) {
             return "";
         }
         auto id_a = a.AdapterIdentityKey() + "/" + std::to_string(a.BusIndex()) + "/" +
-                    std::to_string(a.motorId);
+                    std::to_string(a.MotorIndex());
         auto id_b = b.AdapterIdentityKey() + "/" + std::to_string(b.BusIndex()) + "/" +
-                    std::to_string(b.motorId);
+                    std::to_string(b.MotorIndex());
         return id_a + "|" + id_b;
     }
 

@@ -900,7 +900,7 @@ TEST_F(MakePairKeyTest, ExplicitSlaveIdMatchesHandEncodedBusId) {
 // ============================================================
 
 TEST(JointManagerTest, DefaultJointManagerType) {
-    using Mgr = JointManager<RJoint, ContinuousJoint, DoubleCoupleJoint>;
+    using Mgr = JointManager<RJoint, ContinuousJoint, DoubleCoupleJoint, SteeringJoint>;
     EXPECT_TRUE((std::is_same_v<Mgr, DefaultJointManager>) );
 }
 
@@ -911,7 +911,8 @@ TEST(JointManagerTest, DefaultConstructible) {
 TEST(JointManagerTest, GetAvailableJointTypes) {
     DefaultJointManager mgr;
     auto types = mgr.GetAvailableJointTypes();
-    EXPECT_EQ(types.size(), 3u);
+    EXPECT_EQ(types.size(), 4u);
+    EXPECT_NE(std::find(types.begin(), types.end(), "SteeringJoint"), types.end());
 
     bool hasRJoint = false, hasContinuous = false, hasDM = false;
     for (const auto& t : types) {
@@ -930,7 +931,8 @@ TEST(JointManagerTest, GetAvailableJointTypes) {
 TEST(JointManagerTest, GetJointSchema) {
     DefaultJointManager mgr;
     auto schemas = mgr.GetJointSchema();
-    EXPECT_EQ(schemas.size(), 3u);
+    EXPECT_EQ(schemas.size(), 4u);
+    EXPECT_FALSE(schemas["SteeringJoint"].empty());
     EXPECT_FALSE(schemas["RJoint"].empty());
     EXPECT_FALSE(schemas["ContinuousJoint"].empty());
     EXPECT_FALSE(schemas["DoubleCoupleJoint"].empty());
@@ -1003,6 +1005,24 @@ TEST(JointManagerTest, AddsContinuousJointFromJsonWithoutPositionLimit) {
     const auto joint = manager.AddJoint(definition);
 
     EXPECT_NE(std::dynamic_pointer_cast<ContinuousJoint>(joint), nullptr);
+}
+
+TEST(JointManagerTest, SteeringJointJsonAndCanFd) {
+    TestableDefaultJointManager manager;
+    auto adapter = CreateFakeAdapterHarness("steering_json");
+    manager.RegisterAdapter("adapter1", adapter->Adapter());
+    manager.EnableJointMotorCanfd();
+    auto joint = manager.AddJoint(nlohmann::json{{"type", "SteeringJoint"},
+                                                 {"name", "steering"},
+                                                 {"config", CreateContinuousJointConfigJson()}});
+    ASSERT_NE(std::dynamic_pointer_cast<SteeringJoint>(joint), nullptr);
+    adapter->ClearCommandRecords();
+    joint->CurControl(0);
+    ExpectAllMessagesUseCanFd(adapter->GetCommandRecords(), true);
+    manager.DisableJointMotorCanfd();
+    adapter->ClearCommandRecords();
+    joint->CurControl(0);
+    ExpectAllMessagesUseCanFd(adapter->GetCommandRecords(), false);
 }
 
 TEST(JointManagerTest, CreatesAdapterFromJsonDefinition) {
@@ -1180,6 +1200,7 @@ TEST(JointManagerAdapterLookupTest, AddJointResolvesAdapterIdFromCreationOrder) 
     TestableJointManager manager;
     auto first = CreateFakeAdapterHarness("id_lookup_first");
     auto second = CreateFakeAdapterHarness("id_lookup_second");
+    second->SetReplyMode(FakeReplyMode::Automatic);
     manager.TrackTestAdapter("id_lookup_first", first->Adapter());    // id "0"
     manager.TrackTestAdapter("id_lookup_second", second->Adapter());  // id "1"
 
@@ -1283,6 +1304,7 @@ TEST(JointManagerJsonConfigTest, RejectsDuplicateJointNamesWithinConfig) {
 TEST(JointManagerCanFdTest, TogglesExistingRJointMotors) {
     TestableJointManager manager;
     auto adapter = CreateFakeAdapterHarness("canfd_existing_rjoint");
+    adapter->SetReplyMode(FakeReplyMode::Automatic);
     manager.RegisterAdapter("adapter1", adapter->Adapter());
 
     RJoint::Config config{};
@@ -1314,6 +1336,7 @@ TEST(JointManagerCanFdTest, TogglesExistingRJointMotors) {
 TEST(JointManagerCanFdTest, AppliesCurrentCanFdStateToFutureRJointMotors) {
     TestableJointManager manager;
     auto adapter = CreateFakeAdapterHarness("canfd_future_rjoint");
+    adapter->SetReplyMode(FakeReplyMode::Automatic);
     manager.RegisterAdapter("adapter1", adapter->Adapter());
     auto ranges = CreateMotorRanges();
 
@@ -1341,6 +1364,7 @@ TEST(JointManagerCanFdTest, AppliesCurrentCanFdStateToFutureRJointMotors) {
 TEST(JointManagerCanFdTest, AppliesPerMotorCanFdFromParams) {
     TestableJointManager manager;
     auto adapter = CreateFakeAdapterHarness("canfd_params_rjoint");
+    adapter->SetReplyMode(FakeReplyMode::Automatic);
     manager.RegisterAdapter("adapter1", adapter->Adapter());
 
     RJoint::Config config{};
@@ -1367,6 +1391,7 @@ TEST(JointManagerCanFdTest, AppliesPerMotorCanFdFromParams) {
 TEST(JointManagerCanFdTest, ExplicitGlobalSwitchOverridesMotorParams) {
     TestableJointManager manager;
     auto adapter = CreateFakeAdapterHarness("canfd_global_override");
+    adapter->SetReplyMode(FakeReplyMode::Automatic);
     manager.RegisterAdapter("adapter1", adapter->Adapter());
 
     RJoint::Config config{};
@@ -1716,6 +1741,12 @@ TEST(JointManagerLogTest, ResolvesRelativePathBeforeFutureMotorCreation) {
     EXPECT_FALSE(std::filesystem::exists(later_working_directory / "logs/s0b0m4_status.csv.zstd"));
 }
 
+// 在测量控制帧数量前模拟上电反馈。同步总线的首帧由调用方统一提交。
+void RequestInitialPosition(FakeAdapterHarness& adapter, BaseJoint& joint) {
+    adapter.SetReplyMode(FakeReplyMode::Automatic);
+    joint.GetStatus(true, 0);
+}
+
 TEST(JointManagerCommitTest, FlushesQueuedCommandsForEachUsedBus) {
     TestableJointManager manager;
     auto adapter = CreateFakeAdapterHarness("manager_commit");
@@ -1733,6 +1764,8 @@ TEST(JointManagerCommitTest, FlushesQueuedCommandsForEachUsedBus) {
 
     auto first_joint = manager.AddJoint<RJoint>("first_joint", first_config);
     auto second_joint = manager.AddJoint<RJoint>("second_joint", second_config);
+    RequestInitialPosition(*adapter, *first_joint);
+    RequestInitialPosition(*adapter, *second_joint);
     adapter->Adapter()->GetBus(0)->SetSyncMode(true);
     adapter->Adapter()->GetBus(1)->SetSyncMode(true);
     adapter->ClearCommandRecords();
@@ -1759,6 +1792,7 @@ TEST(JointManagerSyncTest, OnlyUsedBusesFollowManagerSyncMode) {
     auto joint = manager.AddJoint<RJoint>("used", config);
     auto* unused = adapter->Adapter()->GetBus(1)->GetMotor(2, ranges);
 
+    RequestInitialPosition(*adapter, *joint);
     manager.SetAdaptersSyncMode(true);
     adapter->ClearCommandRecords();
     joint->PosControl(0.1f);
@@ -1799,6 +1833,9 @@ TEST(JointManagerSyncTest, FutureBusesInheritModeWithoutChangingUnusedAdapters) 
     auto first = manager.AddJoint<RJoint>("first", config);
     config.motorParams.busId = 1;
     auto second = manager.AddJoint<RJoint>("second", config);
+    RequestInitialPosition(*adapter, *first);
+    RequestInitialPosition(*adapter, *second);
+    manager.Commit();
     adapter->ClearCommandRecords();
     first->PosControl(0.1f);
     second->PosControl(0.2f);
@@ -1823,6 +1860,7 @@ TEST(JointManagerLifetimeTest, RetainedJointRemainsUsableAfterManagerDestruction
         joint = manager.AddJoint<RJoint>("r_joint", config);
     }
 
+    RequestInitialPosition(*adapter, *joint);
     adapter->ClearCommandRecords();
     joint->PosControl(0.2f);
 
@@ -1850,6 +1888,7 @@ TEST(JointManagerLifetimeTest, DestroyingOneManagerDoesNotInvalidateSharedAdapte
     auto second_joint = second_manager.AddJoint<RJoint>("second_joint", second_config);
     first_manager.reset();
 
+    RequestInitialPosition(*adapter, *second_joint);
     adapter->ClearCommandRecords();
     second_joint->PosControl(0.2f);
 
@@ -1871,7 +1910,7 @@ TEST(JointManagerFakeTest, TogglesFakePositionErrorOnRegisteredAdapters) {
 
     manager.EnableFakePositionError(false);
     auto joint = manager.AddJoint<RJoint>("r_joint", config);
-    adapter->SetReplyMode(FakeReplyMode::Automatic);
+    RequestInitialPosition(*adapter, *joint);
 
     joint->SpdControl(2.0f);
     const auto t1 = std::chrono::steady_clock::now();
@@ -2093,6 +2132,65 @@ TEST(ConfigTest, MotorParamsParsesExplicitSlaveIdAndCanFd) {
     EXPECT_EQ(config.motorParams.BusIndex(), (3 << 16) | 4);
 }
 
+TEST(ConfigTest, SubIdZeroAndMissingPreserveLegacyMotorIndex) {
+    auto params = CreateRJointConfigJson().at("motorParams");
+    params["motorId"] = -536870811;
+    EXPECT_EQ(params.get<MotorParams>().MotorIndex(), -536870811);
+    params["subId"] = 0;
+    EXPECT_EQ(params.get<MotorParams>().MotorIndex(), -536870811);
+    params["motorId"] = 101;
+    EXPECT_EQ(params.get<MotorParams>().MotorIndex(), 101);
+}
+
+#if __has_include("device/motor/can_address.h")
+TEST(ConfigTest, SubIdSelectsDistinctMotorsAndMatchesPackedIds) {
+    TestableJointManager manager;
+    auto adapter = CreateFakeAdapterHarness("sub_id_test");
+    manager.TrackTestAdapter("hand", adapter->Adapter());
+    auto* bus = adapter->Adapter()->GetBus(2);
+    auto json = CreateRJointConfigJson();
+    auto& p = json["motorParams"];
+    p = {{"adapterId", 0},
+         {"busId", 2},
+         {"motorId", 101},
+         {"initParam", {{"model", "EC_DEXTEROUS_HAND"}}}};
+    auto first = RJoint::Config::FromJson(json).motorParams;
+    for (int sub = 1; sub <= 7; ++sub) {
+        p["subId"] = sub;
+        const auto config = RJoint::Config::FromJson(json);
+        manager.AddJoint<RJoint>("finger_" + std::to_string(sub), config);
+        auto packed = config.motorParams;
+        packed.subId = 0;
+        packed.motorId = LegacyCanIdBits(MakeCanAddress(101, sub));
+        auto* motor = bus->SelectMotor(packed.motorId);
+        ASSERT_NE(motor, nullptr);
+        EXPECT_TRUE(motor->IsCanFdEnabled());
+        EXPECT_TRUE(DoubleCoupleJoint::MakePairKey(config.motorParams, packed).empty());
+        EXPECT_FALSE(DoubleCoupleJoint::MakePairKey(config.motorParams, first).empty());
+        if (sub == 1) {
+            first = config.motorParams;
+        }
+    }
+    EXPECT_EQ(manager.TrackedMotorCount(), 7U);
+    EXPECT_EQ(bus->SelectMotor(101), nullptr);
+}
+
+#endif
+
+TEST(ConfigTest, SubIdRejectsInvalidSlotsAndDoubleEncoding) {
+    auto p = CreateRJointConfigJson().at("motorParams");
+    for (const auto& bad :
+         nlohmann::json::array({-1, 8, 256, 1.5, "2", true, nullptr, 4294967297ULL})) {
+        p["subId"] = bad;
+        EXPECT_THROW((void) p.get<MotorParams>(), std::invalid_argument);
+    }
+    p["subId"] = 1;
+    for (const auto& bad : nlohmann::json::array({-1, 536870912, 4294967297ULL, 1.5})) {
+        p["motorId"] = bad;
+        EXPECT_THROW((void) p.get<MotorParams>(), std::invalid_argument);
+    }
+}
+
 TEST(ConfigTest, MotorParamsParsesAdapterReferenceByJsonType) {
     // 字符串 → 名称引用
     const auto by_name = RJoint::Config::FromJson(CreateRJointConfigJson());
@@ -2155,8 +2253,8 @@ TEST(ConfigTest, MotorParamsSchemaMatchesParsableKeys) {
     }
     std::sort(properties.begin(), properties.end());
     // 与 from_json(MotorParams) 实际读取的键逐键一致
-    const std::vector<std::string> expected_properties{"adapterId", "busId",   "canfd",
-                                                       "initParam", "motorId", "slaveId"};
+    const std::vector<std::string> expected_properties{"adapterId", "busId",   "canfd", "initParam",
+                                                       "motorId",   "slaveId", "subId"};
     EXPECT_EQ(properties, expected_properties);
 
     auto required = motor_params["required"].get<std::vector<std::string>>();
@@ -2391,37 +2489,89 @@ TEST(RJointTest, StopSanitizesNonFiniteCurrent) {
     ExpectStopMessagesWithZeroCurrent(fixture.adapter->GetCommandRecords(), 1u);
 }
 
-TEST(RJointTest, FeedbackTimeoutBrakesBeforePropagatingError) {
-    const std::vector<std::function<void(RJoint&)>> controls{
-        [](RJoint& joint) {
-            joint.PVTControl(1, 1, 0, 0, 0);
-        },
-        [](RJoint& joint) {
-            joint.SpdControl(1);
-        },
-        [](RJoint& joint) {
-            joint.CurControl(1);
-        },
-        [](RJoint& joint) {
-            joint.TorControl(1);
-        },
-    };
-    for (std::size_t i = 0; i < controls.size(); ++i) {
-        auto fixture = CreateRJointFixture("rjoint_feedback_timeout_" + std::to_string(i),
-                                           CreateMotorRanges());
-        fixture.motor->SetMaxStatusLifeCycle(1);
-        EmitFakeFeedback(*fixture.adapter, fixture.motor, 0.0f);
-        fixture.joint->SpdControl(1);
-        fixture.motor->GetStatus(1000);
-        ASSERT_FALSE(fixture.motor->GetStatus(0).has_value());
-        fixture.adapter->SetReplyMode(FakeReplyMode::Manual);
-        fixture.adapter->ClearCommandRecords();
-        EXPECT_ANY_THROW(controls[i](*fixture.joint));
-        const auto records = fixture.adapter->GetCommandRecords();
-        ASSERT_FALSE(records.empty());
-        ASSERT_EQ(records.back().kind, FakeCommandKind::Stop);
-        EXPECT_EQ(std::get<FakeStopPayload>(records.back().payload).mode, MotorStopMode::FullBrake);
+TEST(RJointTest, MissingFeedbackHoldsLastMeasurementAcrossModesAndResetsOnRecovery) {
+    const auto ranges = CreateMotorRanges();
+    auto fixture = CreateRJointFixture("feedback_hold", ranges, true);
+    auto& joint = *fixture.joint;
+    joint.SetLimit({0, 4.8f});
+    fixture.motor->SetMaxStatusLifeCycle(1);
+    EmitFakeFeedback(*fixture.adapter, fixture.motor, 2.0f);
+    joint.PosControl(3.5f);
+    // The last received position can be newer than the last control or target.
+    EmitFakeFeedback(*fixture.adapter, fixture.motor, 2.2f);
+    const auto last = fixture.motor->GetStatus(1);
+    ASSERT_TRUE(last);
+    ASSERT_FALSE(fixture.motor->GetStatus(0));
+    fixture.adapter->ClearCommandRecords();
+    for (int round = 0; round < 2; ++round) {
+        joint.PVTControl(1, 1, 3, 0, 0);
+        joint.PosControl(3, 1, 1, 0);
+        joint.SpdControl(1);
+        joint.CurControl(1);
+        joint.TorControl(1);
     }
+    const auto holds = fixture.adapter->SnapshotCommandRecords();
+    ASSERT_EQ(holds.size(), 10u);
+    // 位控速度以 0.1 rpm 为步长向下量化，2 rad/s 编码为 19 rpm。
+    const float hold_speed = 19.f * std::acos(-1.f) / 30.f;
+    for (const auto& hold : holds) {
+        ExpectPositionHoldMessage(hold, last->position, hold_speed, 3 / ranges.kt, 1);
+    }
+    try {
+        joint.SpdControl(1);
+        FAIL() << "Expected position feedback timeout";
+    } catch (const JointException& ex) {
+        EXPECT_EQ(ex.Error(), JointError::kPositionFeedbackTimeout);
+    }
+    EXPECT_THROW(joint.PosControl(3), JointException);
+    EXPECT_EQ(fixture.adapter->GetCommandRecords().size(), 12u);
+
+    EmitFakeFeedback(*fixture.adapter, fixture.motor, 2.4f);
+    fixture.adapter->ClearCommandRecords();
+    joint.SpdControl(1);
+    ASSERT_EQ(fixture.adapter->GetCommandRecords().back().kind, FakeCommandKind::SpdControl);
+    auto recovered = fixture.motor->GetStatus(1);
+    ASSERT_TRUE(recovered);
+    for (int i = 0; i < 10; ++i) {
+        joint.CurControl(1);
+        ExpectPositionHoldMessage(fixture.adapter->GetCommandRecords().back(), recovered->position,
+                                  hold_speed, 3 / ranges.kt, 1);
+    }
+    EmitFakeFeedback(*fixture.adapter, fixture.motor, 2.3f);
+    joint.TorControl(1);
+    EXPECT_EQ(fixture.adapter->GetCommandRecords().back().kind, FakeCommandKind::TorControl);
+}
+
+TEST(RJointTest, ExplicitPositionReadCanSeedHoldButDoesNotReplaceLiveFeedback) {
+    auto fixture = CreateRJointFixture("feedback_initial_query", CreateMotorRanges());
+    fixture.adapter->SetReplyMode(FakeReplyMode::Automatic);
+    const float measured = fixture.joint->GetMotorPosition(false);
+    fixture.adapter->SetReplyMode(FakeReplyMode::Manual);
+    ASSERT_FALSE(fixture.motor->GetStatus(0));
+    fixture.adapter->ClearCommandRecords();
+    fixture.joint->PosControl(0.6f);
+    const auto records = fixture.adapter->SnapshotCommandRecords();
+    ASSERT_EQ(records.size(), 1u);
+    ASSERT_EQ(records.front().kind, FakeCommandKind::PosControl);
+    EXPECT_NEAR(DecodePosPosition(records.front()), measured, 0.001f);
+}
+
+TEST(RJointTest, MissingFeedbackHoldsInsideLimitsWithoutBreakingSyncBatch) {
+    auto fixture = CreateRJointFixture("feedback_sync", CreateMotorRanges());
+    fixture.motor->SetMaxStatusLifeCycle(1);
+    EmitFakeFeedback(*fixture.adapter, fixture.motor, 1.1f);
+    ASSERT_TRUE(fixture.joint->GetStatus());
+    ASSERT_FALSE(fixture.joint->GetStatus());
+    auto* bus = fixture.adapter->Adapter()->GetBus(0);
+    bus->SetSyncMode(true);
+    fixture.adapter->ClearCommandRecords();
+    fixture.joint->TorControl(-1);
+    EXPECT_TRUE(fixture.adapter->GetCommandRecords().empty());
+    bus->Commit();
+    const auto records = fixture.adapter->SnapshotCommandRecords();
+    ASSERT_EQ(records.size(), 1u);
+    ASSERT_EQ(records.front().kind, FakeCommandKind::PosControl);
+    EXPECT_NEAR(DecodePosPosition(records.front()), 1.f - kLimitSlack, 0.001f);
 }
 
 TEST(DoubleCoupleJointSafetyTest, ClippedHoldMustRespectVirtualJointLimit) {
@@ -2517,6 +2667,143 @@ TEST(DoubleCoupleJointPositionControlTest, StopCancelsPendingPositionBatch) {
     const auto expected = CalculateExpectedMotorPositions(0, -0.03);
     EXPECT_NEAR(DecodePosPosition(*FindSentMessage(records, 1)), expected.motor1, 0.002f);
     EXPECT_NEAR(DecodePosPosition(*FindSentMessage(records, 2)), expected.motor2, 0.002f);
+}
+
+TEST(RJointTurnRecoveryTest, FirstPositionCommandUsesCachedOffsetWithoutQuery) {
+    auto fixture = CreateRJointFixture("turn_first_position", CreateMotorRanges());
+    fixture.joint->SetLimit({5.0f, 7.0f});
+    EmitFakeFeedback(*fixture.adapter, fixture.motor, 0.f);
+    fixture.adapter->ClearCommandRecords();
+    fixture.joint->PosControl(6.5f, 1, 1, 0);
+    fixture.joint->PosControl(6.6f, 1, 1, 0);
+
+    const auto records = fixture.adapter->SnapshotCommandRecords();
+    ASSERT_EQ(records.size(), 2u);
+    EXPECT_NEAR(DecodePosPosition(records[0]), 6.5f - 6.2831853f, 0.001f);
+    EXPECT_NEAR(DecodePosPosition(records[1]), 6.6f - 6.2831853f, 0.001f);
+}
+
+TEST(RJointTurnRecoveryTest, FirstControlUsesCachedPositionForLimitProtection) {
+    const std::vector<std::function<void(RJoint&)>> controls{
+        [](RJoint& joint) {
+            joint.PVTControl(1, 1, 6.5f, 0, 0);
+        },
+        [](RJoint& joint) {
+            joint.SpdControl(1);
+        },
+        [](RJoint& joint) {
+            joint.CurControl(1);
+        },
+        [](RJoint& joint) {
+            joint.TorControl(1);
+        },
+    };
+    for (std::size_t i = 0; i < controls.size(); ++i) {
+        auto fixture = CreateRJointFixture("turn_query_" + std::to_string(i), CreateMotorRanges());
+        fixture.joint->SetLimit({5.f, 6.29f});
+        EmitFakeFeedback(*fixture.adapter, fixture.motor, 0.f);
+        fixture.adapter->ClearCommandRecords();
+        controls[i](*fixture.joint);
+        const auto records = fixture.adapter->SnapshotCommandRecords();
+        ASSERT_EQ(records.size(), 1u);
+        ASSERT_EQ(records.back().kind, FakeCommandKind::PosControl);
+        EXPECT_NEAR(DecodePosPosition(records.back()), 6.29f - kLimitSlack - 6.2831853f, 0.001f);
+    }
+}
+
+TEST(RJointTurnRecoveryTest, MissingInitialPositionBrakesAndAllowsRetry) {
+    auto fixture = CreateRJointFixture("turn_missing_position", CreateMotorRanges());
+    fixture.joint->SetLimit({0, 4.8f});
+    for (int i = 0; i < 10; ++i) {
+        fixture.joint->PosControl(4.1f);
+    }
+    EXPECT_THROW(fixture.joint->PosControl(4.1f), JointException);
+    const auto records = fixture.adapter->SnapshotCommandRecords();
+    ASSERT_EQ(records.size(), 11u);
+    for (const auto& record : records) {
+        EXPECT_EQ(record.kind, FakeCommandKind::Stop);
+    }
+    ASSERT_EQ(records.back().kind, FakeCommandKind::Stop);
+    EXPECT_EQ(std::get<FakeStopPayload>(records.back().payload).mode, MotorStopMode::FullBrake);
+
+    EmitFakeFeedback(*fixture.adapter, fixture.motor, -2.0f);
+    fixture.adapter->ClearCommandRecords();
+    fixture.joint->PosControl(4.1f);
+    const auto retry = fixture.adapter->SnapshotCommandRecords();
+    ASSERT_EQ(retry.size(), 1u);
+    EXPECT_NEAR(DecodePosPosition(retry.front()), 4.1f - 6.2831853f, 0.001f);
+}
+
+TEST(RJointTurnRecoveryTest, FeedbackAndTargetsShareFixedOffsetInBothDirections) {
+    constexpr float turn = 6.2831853f;
+    for (bool reverse : {false, true}) {
+        const float dir = reverse ? -1.f : 1.f;
+        auto fixture = CreateRJointFixture(reverse ? "turn_reverse" : "turn_forward",
+                                           CreateMotorRanges(), reverse);
+        fixture.joint->SetLimit({0, 4.8f});
+        float callback_pos = 0;
+        fixture.joint->SetOnStatus([&](const JointStatus& status) {
+            callback_pos = status.pos;
+        });
+        EmitFakeFeedback(*fixture.adapter, fixture.motor, -2.f * dir);
+        EXPECT_NEAR(callback_pos, turn - 2.f, 0.005f);
+        const auto status = fixture.joint->GetStatus(false, 0);
+        ASSERT_TRUE(status);
+        EXPECT_NEAR(status->pos, turn - 2.f, 0.005f);
+        EXPECT_NEAR(fixture.joint->GetMotorPosition(), -2.f * dir, 0.005f);
+        EXPECT_NEAR(fixture.joint->GetReversedPosition(), turn - 2.f, 0.005f);
+
+        fixture.adapter->ClearCommandRecords();
+        fixture.joint->PVTControl(10, 1, 4.4f, 0, 0);
+        fixture.joint->PosControl(5.f);
+        const auto records = fixture.adapter->SnapshotCommandRecords();
+        ASSERT_EQ(records.size(), 2u);
+        EXPECT_NEAR(DecodePvtPosition(records[0], CreateMotorRanges()), dir * (4.4f - turn),
+                    0.005f);
+        EXPECT_NEAR(DecodePosPosition(records[1]), dir * (4.8f - kLimitSlack - turn), 0.001f);
+
+        EmitFakeFeedback(*fixture.adapter, fixture.motor, -3.5f * dir);
+        EXPECT_NEAR(callback_pos, turn - 3.5f, 0.005f);
+        fixture.joint->SetLimit({-1, 1});
+        EmitFakeFeedback(*fixture.adapter, fixture.motor, -2.f * dir);
+        EXPECT_NEAR(callback_pos, turn - 2.f, 0.005f);
+        fixture.joint->SetOnStatus(nullptr);
+    }
+}
+
+TEST(RJointTurnRecoveryTest, OutwardCommandsHoldInRawMotorCoordinates) {
+    auto fixture = CreateRJointFixture("turn_hold", CreateMotorRanges());
+    fixture.joint->SetLimit({-4.8f, 0});
+    EmitFakeFeedback(*fixture.adapter, fixture.motor, 1.49f);
+    fixture.adapter->ClearCommandRecords();
+    fixture.joint->SpdControl(-1);
+    fixture.joint->CurControl(-1);
+    fixture.joint->TorControl(-1);
+    fixture.joint->PVTControl(1, 1, -5, 0, 0);
+    const auto records = fixture.adapter->SnapshotCommandRecords();
+    ASSERT_EQ(records.size(), 4u);
+    for (const auto& record : records) {
+        ASSERT_EQ(record.kind, FakeCommandKind::PosControl);
+        EXPECT_NEAR(DecodePosPosition(record), -4.8f + kLimitSlack + 6.2831853f, 0.001f);
+    }
+    fixture.joint->SpdControl(1);
+    EXPECT_EQ(fixture.adapter->SnapshotCommandRecords().back().kind, FakeCommandKind::SpdControl);
+}
+
+TEST(RJointTurnRecoveryTest, AtLeastOneTurnNeedsNoCorrection) {
+    for (const float span : {6.2831853f, 7.f}) {
+        auto fixture =
+            CreateRJointFixture("turn_wide_" + std::to_string(span), CreateMotorRanges());
+        fixture.joint->SetLimit({0, span});
+        EmitFakeFeedback(*fixture.adapter, fixture.motor, 0.f);
+        fixture.adapter->ClearCommandRecords();
+        fixture.joint->PosControl(4.f);
+        const auto records = fixture.adapter->SnapshotCommandRecords();
+        ASSERT_EQ(records.size(), 1u);
+        EXPECT_NEAR(DecodePosPosition(records.front()), 4.f, 0.001f);
+        EmitFakeFeedback(*fixture.adapter, fixture.motor, -2.f);
+        EXPECT_NEAR(fixture.joint->GetReversedPosition(), -2.f, 0.005f);
+    }
 }
 
 TEST(RJointCoordinateTest, ReversePvtConvertsPositionSpeedAndTorqueToMotorFrame) {
@@ -2680,6 +2967,8 @@ TEST(RJointCoordinateTest, ReverseSetOnStatusConvertsMotorFrameToJointFrame) {
 TEST(RJointCoordinateTest, ReversePosControlClampsInJointCoordinates) {
     auto fixture = CreateRJointFixture("rjoint_reverse_pos_clamp", CreateMotorRanges(), true);
 
+    EmitFakeFeedback(*fixture.adapter, fixture.motor, 0.f);
+    fixture.adapter->ClearCommandRecords();
     fixture.joint->PosControl(2.0f, 1.0f, 0.5f);
 
     const auto& messages = fixture.adapter->GetCommandRecords();
@@ -3776,6 +4065,7 @@ TEST(JointProtectionLogTest, ReportsOnlyProtectionEntryAndExitForRepeatedConditi
     RJoint::Config config{MotorParams{"adapter1", 0, 10, MotorInitParams{ranges}},
                           Range<float>{-1, 1}, 2, 3, false};
     auto joint = manager.AddJoint<RJoint>("edge_rotary", config);
+    RequestInitialPosition(*adapter, *joint);
 
     const auto count = [&output](const std::string& needle) {
         const std::string text = output.str();
@@ -3805,6 +4095,35 @@ TEST(JointProtectionLogTest, ReportsOnlyProtectionEntryAndExitForRepeatedConditi
     EXPECT_EQ(count("state=exit"), 1u);
 
     spdlog::drop(logger_name);
+}
+
+TEST(JointProtectionLogTest, MissingPositionLogsHoldTimeoutAndRecoveryOnce) {
+    std::ostringstream output;
+    const std::string logger_name = "feedback_protection_test";
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(output);
+    auto backend = std::make_shared<spdlog::logger>(logger_name, sink);
+    spdlog::register_logger(backend);
+    auto fixture = CreateRJointFixture("feedback_log", CreateMotorRanges());
+    fixture.joint->SetProtectionLogContext(CreateLogger(logger_name), "elbow");
+    spdlog::drop(logger_name);
+    fixture.motor->SetMaxStatusLifeCycle(1);
+    EmitFakeFeedback(*fixture.adapter, fixture.motor, 0.2f);
+    ASSERT_TRUE(fixture.joint->GetStatus());
+    for (int i = 0; i < 10; ++i) {
+        fixture.joint->SpdControl(1);
+    }
+    EXPECT_THROW(fixture.joint->SpdControl(1), JointException);
+    EXPECT_THROW(fixture.joint->SpdControl(1), JointException);
+    EmitFakeFeedback(*fixture.adapter, fixture.motor, 0.3f);
+    fixture.joint->PosControl(0);
+    const auto log = output.str();
+    EXPECT_NE(log.find("joint=elbow"), std::string::npos);
+    for (const auto* event : {"position feedback unavailable; position hold, state=enter",
+                              "position feedback unavailable; position hold, state=exit",
+                              "position feedback timeout after 10 recovery cycles, state=enter"}) {
+        EXPECT_NE(log.find(event), std::string::npos);
+        EXPECT_EQ(log.find(event), log.rfind(event));
+    }
 }
 
 TEST(JointProtectionLogTest, ReportsLimitHoldOnlyOnEntryAndExit) {
