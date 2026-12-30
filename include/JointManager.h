@@ -152,6 +152,34 @@ public:
     }
 
     /**
+     * @brief 查询本管理器已登记的适配器，不创建或重配置设备。
+     * @param reference 字符串按名称查询，整数按从零开始的建立顺序查询。
+     * @return 驱动持有的非拥有指针，未登记时返回 nullptr。
+     */
+    BaseAdapterPtr GetAdapter(const AdapterReference& reference) const {
+        const auto* adapter = LookupAdapter(reference, adapters_, adapters_by_id_);
+        return adapter != nullptr ? *adapter : nullptr;
+    }
+
+    /** @brief 按建立顺序查询，支持直接传入整数下标，越界返回 nullptr。 */
+    BaseAdapterPtr GetAdapter(std::size_t index) const {
+        if (index >= adapters_by_id_.size()) {
+            return nullptr;
+        }
+        return GetAdapter(AdapterReference{static_cast<std::uint32_t>(index)});
+    }
+
+    /** @brief 按首次登记顺序返回所有适配器的非拥有指针快照，包含尚未绑定关节的适配器。 */
+    std::vector<BaseAdapterPtr> GetAdapterList() const {
+        std::vector<BaseAdapterPtr> result;
+        result.reserve(adapters_by_id_.size());
+        for (std::size_t i = 0; i < adapters_by_id_.size(); ++i) {
+            result.push_back(GetAdapter(i));
+        }
+        return result;
+    }
+
+    /**
      * @brief 设置关节保护日志和后续创建适配器使用的日志级别
      *
      * 已创建的适配器不受影响。默认 SDK 日志器是共享的，可通过 SetLogger 单独指定。

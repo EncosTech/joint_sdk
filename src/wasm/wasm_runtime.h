@@ -30,16 +30,6 @@ public:
     void InjectAdapter(const std::string& name, BaseAdapterPtr adapter) {
         TrackAdapter(name, std::move(adapter));
     }
-
-    /**
-     * @brief 按 MotorParams 的适配器引用解析已登记的适配器
-     * @param reference 适配器引用，整数为建立顺序索引，字符串为名称。
-     * @return 命中的适配器；未命中返回空指针。
-     */
-    BaseAdapterPtr FindAdapter(const AdapterReference& reference) const {
-        const auto* adapter = LookupAdapter(reference, adapters_, adapters_by_id_);
-        return adapter != nullptr ? *adapter : nullptr;
-    }
 };
 
 struct JointEntry;

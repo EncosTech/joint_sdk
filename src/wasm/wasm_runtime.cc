@@ -88,7 +88,7 @@ void SeedFakeMotors(ManagerEntry* entry, const nlohmann::json& definition) {
         }
         const auto params = config.at(key).get<MotorParams>();
         auto* fake =
-            dynamic_cast<FakeAdapter*>(RawAdapter(entry->manager->FindAdapter(params.adapterId)));
+            dynamic_cast<FakeAdapter*>(RawAdapter(entry->manager->GetAdapter(params.adapterId)));
         if (fake != nullptr) {
             SeedFakeMotor(fake, config.at(key));
         }

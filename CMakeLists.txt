@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 cmake_minimum_required(VERSION 3.20)
-project(joint_sdk VERSION 1.6.7 LANGUAGES CXX)
+project(joint_sdk VERSION 1.6.8 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 

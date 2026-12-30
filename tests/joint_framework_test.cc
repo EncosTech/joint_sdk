@@ -573,10 +573,6 @@ public:
         return motors_.size();
     }
 
-    BaseAdapterPtr Adapter(const std::string& name) const {
-        return adapters_.at(name);
-    }
-
     const AdapterMap& AdaptersByName() const {
         return adapters_;
     }
@@ -597,10 +593,6 @@ public:
 
     void RegisterAdapter(const std::string& name, BaseAdapterPtr adapter) {
         adapters_[name] = adapter;
-    }
-
-    BaseAdapterPtr Adapter(const std::string& name) const {
-        return adapters_.at(name);
     }
 };
 
@@ -1030,7 +1022,7 @@ TEST(JointManagerTest, CreatesAdapterFromJsonDefinition) {
 
     manager.CreateAdapter(nlohmann::json{{"type", "Fake"}, {"name", "json_adapter"}});
 
-    EXPECT_NE(manager.Adapter("json_adapter"), nullptr);
+    EXPECT_NE(manager.GetAdapter("json_adapter"), nullptr);
     // 同名适配器重复创建为幂等操作
     EXPECT_NO_THROW(
         manager.CreateAdapter(nlohmann::json{{"type", "Fake"}, {"name", "json_adapter"}}));
@@ -1059,12 +1051,12 @@ TEST(JointManagerTest, CreateAdapterAcceptsExtendConfiguration) {
     // Fake 插件未导出 MakeAdapterV2，仍按内置默认参数创建成功
     ASSERT_NO_THROW(manager.CreateAdapter("Fake", "extend_adapter",
                                           nlohmann::json{{"buses", nlohmann::json::array()}}));
-    EXPECT_NE(manager.Adapter("extend_adapter"), nullptr);
-    const auto first = manager.Adapter("extend_adapter");
+    EXPECT_NE(manager.GetAdapter("extend_adapter"), nullptr);
+    const auto first = manager.GetAdapter("extend_adapter");
 
     // 空对象等价于不带扩展配置：保持幂等，不替换已登记实例
     ASSERT_NO_THROW(manager.CreateAdapter("Fake", "extend_adapter", nlohmann::json::object()));
-    EXPECT_EQ(manager.Adapter("extend_adapter"), first);
+    EXPECT_EQ(manager.GetAdapter("extend_adapter"), first);
 
     // extend 非对象由驱动器拒绝：创建新适配器时同样会先校验，说明 extend 确实被转发
     EXPECT_THROW(manager.CreateAdapter("Fake", "extend_bad_value", nlohmann::json("not_object")),
@@ -1078,7 +1070,7 @@ TEST(JointManagerTest, CreateAdapterFromJsonParsesExtend) {
     manager.CreateAdapter(nlohmann::json{{"type", "Fake"},
                                          {"name", "json_extend"},
                                          {"extend", {{"buses", nlohmann::json::array()}}}});
-    EXPECT_NE(manager.Adapter("json_extend"), nullptr);
+    EXPECT_NE(manager.GetAdapter("json_extend"), nullptr);
 
     // extend 缺省或为 null 视为空对象
     EXPECT_NO_THROW(
@@ -1096,7 +1088,7 @@ TEST(JointManagerTest, CreateAdapterFromJsonParsesExtend) {
 TEST(JointManagerTest, CreateAdapterReappliesExtendToExistingAdapter) {
     TestableJointManager manager;
     manager.CreateAdapter("Fake", "extend_existing");
-    const auto existing = manager.Adapter("extend_existing");
+    const auto existing = manager.GetAdapter("extend_existing");
     ASSERT_NE(existing, nullptr);
 
     // 名字已存在且 extend 非空时仍回到驱动器：驱动器把非对象 extend 判为非法并抛
@@ -1104,7 +1096,7 @@ TEST(JointManagerTest, CreateAdapterReappliesExtendToExistingAdapter) {
     EXPECT_THROW(manager.CreateAdapter("Fake", "extend_existing", nlohmann::json("not_object")),
                  std::runtime_error);
     // 既有实例仍按原样登记，没有被替换或清除
-    EXPECT_EQ(manager.Adapter("extend_existing"), existing);
+    EXPECT_EQ(manager.GetAdapter("extend_existing"), existing);
     EXPECT_EQ(manager.AdaptersById().size(), 1u);
 }
 
@@ -1165,6 +1157,44 @@ TEST(JointManagerAdapterLookupTest, DoesNotFallBackToTheOtherIndex) {
                  std::invalid_argument);
 }
 
+TEST(JointManagerAdapterLookupTest, PublicLookupOnlyReturnsRegisteredAdapters) {
+    DefaultJointManager manager;
+    const auto& view = manager;
+    EXPECT_TRUE(view.GetAdapterList().empty());
+    EXPECT_EQ(view.GetAdapter(0), nullptr);
+    EXPECT_EQ(view.GetAdapter("not_registered"), nullptr);
+
+    manager.CreateAdapter("Fake", "lookup_first");
+    manager.CreateAdapter(nlohmann::json{{"type", "Fake"}, {"name", "0"}});
+    auto* first = view.GetAdapter(std::string("lookup_first"));
+    auto* second = view.GetAdapter("0");
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    EXPECT_NE(first, second);
+    EXPECT_EQ(view.GetAdapter(0), first);
+    EXPECT_EQ(view.GetAdapter(AdapterReference{std::uint32_t{1}}), second);
+    EXPECT_EQ(view.GetAdapter(2), nullptr);
+    EXPECT_EQ(view.GetAdapter("1"), nullptr);
+    EXPECT_EQ(view.GetAdapter(std::numeric_limits<std::size_t>::max()), nullptr);
+    EXPECT_EQ(DefaultJointManager{}.GetAdapter("lookup_first"), nullptr);
+    EXPECT_EQ(view.GetAdapterList(), (std::vector<BaseAdapterPtr>{first, second}));
+}
+
+TEST(JointManagerAdapterLookupTest, AdapterListPreservesCreationOrderAcrossDoubleDigitIds) {
+    DefaultJointManager manager;
+    std::vector<BaseAdapterPtr> expected;
+    for (int i = 11; i >= 0; --i) {
+        const auto name = "lookup_order_" + std::to_string(i);
+        manager.CreateAdapter("Fake", name);
+        auto* adapter = manager.GetAdapter(name);
+        ASSERT_NE(adapter, nullptr);
+        expected.push_back(adapter);
+    }
+    manager.CreateAdapter("Fake", "lookup_order_11");
+    EXPECT_EQ(manager.GetAdapterList(), expected);
+    EXPECT_EQ(manager.GetAdapter(10), expected[10]);
+}
+
 TEST(JointManagerAdapterLookupTest, AssignsCreationOrderIdsInCreationOrder) {
     TestableJointManager manager;
     manager.CreateAdapter("Fake", "order_first");
@@ -1172,8 +1202,8 @@ TEST(JointManagerAdapterLookupTest, AssignsCreationOrderIdsInCreationOrder) {
     // 同名重复创建不新增 id
     manager.CreateAdapter("Fake", "order_first");
 
-    auto first = manager.Adapter("order_first");
-    auto second = manager.Adapter("order_second");
+    auto first = manager.GetAdapter("order_first");
+    auto second = manager.GetAdapter("order_second");
     ASSERT_NE(first, nullptr);
     ASSERT_NE(second, nullptr);
     ASSERT_EQ(manager.AdaptersById().size(), 2u);
@@ -1678,7 +1708,7 @@ TEST(JointManagerLogTest, DoesNotRenameActiveLogsWhenSecondAdapterIsCreated) {
     TemporaryDirectory directory;
     TestableJointManager manager;
     manager.CreateAdapter("Fake", "first");
-    auto first_control = manager.Adapter("first")->GetFakeAdapterControl();
+    auto first_control = manager.GetAdapter("first")->GetFakeAdapterControl();
     ASSERT_NE(first_control, nullptr);
     first_control->EnableAutoCreateMotor();
 
@@ -1692,7 +1722,7 @@ TEST(JointManagerLogTest, DoesNotRenameActiveLogsWhenSecondAdapterIsCreated) {
     manager.EnableLog(directory.Path());
 
     manager.CreateAdapter("Fake", "second");
-    auto second_control = manager.Adapter("second")->GetFakeAdapterControl();
+    auto second_control = manager.GetAdapter("second")->GetFakeAdapterControl();
     ASSERT_NE(second_control, nullptr);
     second_control->EnableAutoCreateMotor();
     EXPECT_TRUE(manager.IsLogged());

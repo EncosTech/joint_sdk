@@ -11,4 +11,9 @@ int main() {
     }
     encos::DefaultJointManager manager;
     manager.CreateAdapter(nlohmann::json{{"type", "Fake"}, {"name", "installed_consumer"}});
+    auto* adapter = manager.GetAdapter("installed_consumer");
+    const auto adapters = manager.GetAdapterList();
+    if (!adapter || adapters.size() != 1 || adapters.front() != adapter) {
+        return 2;
+    }
 }

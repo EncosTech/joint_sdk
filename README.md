@@ -100,6 +100,26 @@ target_link_libraries(my_target PRIVATE joint_sdk::joint_sdk)
 cd build && ctest
 ```
 
+## 查询已登记的适配器（C++）
+
+`GetAdapter()` 沿用 `motorParams.adapterId` 的规则。字符串按名称查询，整数按首次登记
+顺序查询，从 0 开始。例如 `GetAdapter("0")` 查找名为 `"0"` 的适配器，`GetAdapter(0)`
+查找第一个适配器。未登记或越界时返回 `nullptr`，不会调用 `MakeAdapter()` 或更新配置。
+
+```cpp
+encos::DefaultJointManager manager;
+manager.CreateAdapter("Ethercat", "eth0");
+if (auto* adapter = manager.GetAdapter("eth0")) {
+    auto* bus = adapter->GetBus(0, 0);
+    // 可通过该 bus 访问 IMU 等设备。
+}
+const auto adapters = manager.GetAdapterList();
+```
+
+`GetAdapterList()` 返回按首次登记顺序排列的 `std::vector<encos::BaseAdapterPtr>` 快照，
+包括尚未绑定关节的适配器。同名重复创建不会新增条目。两个接口都只查询当前管理器，
+返回的指针由 driver 持有，不能用来延长设备生命周期。请在适配器销毁前停止使用这些指针。
+
 ## 软同步发送
 
 `JointManager::SetAdaptersSyncMode(true)` 只对已创建关节实际使用的 bus 启用软同步，
